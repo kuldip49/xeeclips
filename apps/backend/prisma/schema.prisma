@@ -254,10 +254,22 @@ model Project {
   id          String   @id @default(uuid())
   name        String
   description String?
+  workflow    ProjectWorkflow @default(XEECLIP)
+  xeeStreamProfile XeeStreamProfile?
   videos      Video[]
   videoImports VideoImport[]
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+enum ProjectWorkflow {
+  XEECLIP
+  CLIPKARO
+}
+
+enum XeeStreamProfile {
+  QUICK
+  STANDARD
 }
 
 model Video {
@@ -430,6 +442,7 @@ model ProcessingJob {
   requestedClipCount   Int?
   maxClipCount         Int?
   selectedCandidateIds String[]            @default([])
+  requestedCandidateIds String[]           @default([])
   clipRenderStatus     ClipRenderStatus?
   clipRenderError      String?
   clipRequestedAt      DateTime?

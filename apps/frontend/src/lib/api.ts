@@ -220,6 +220,8 @@ export type Transcript = {
 };
 
 export type Project = {
+  workflow?: 'XEECLIP' | 'CLIPKARO';
+  xeeStreamProfile?: 'QUICK' | 'STANDARD' | null;
   id: string;
   name: string;
   description?: string | null;
@@ -297,11 +299,12 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return response.json() as Promise<T>;
 }
 
-export function listProjects(init?: RequestInit) {
-  return apiFetch<Project[]>("/projects", init);
+export function listProjects(init?: RequestInit, workflow?: Project['workflow']) {
+  return apiFetch<Project[]>(workflow ? `/projects?workflow=${workflow}` : '/projects', init);
 }
 
-export function createProject(input: { name: string; description?: string }) {
+export function createProject(input: { name: string; description?: string; workflow?: Project['workflow'];
+  xeeStreamProfile?: NonNullable<Project['xeeStreamProfile']> }) {
   return apiFetch<Project>('/projects', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -385,7 +388,7 @@ export function getVideoImportCapabilities() {
 
 export function importYouTubeVideo(input: { projectId: string; url: string; aiMode: AiProcessingMode;
   processingType: ProcessingType; aspectRatio: OutputAspectRatio; targetPlatform: TargetPlatform;
-  rightsConfirmed: true; generationRequest: ClipCreationBody }) {
+  rightsConfirmed: true; generationRequest?: ClipCreationBody }) {
   return apiFetch<VideoImportJob>('/videos/import-url', { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
 }
@@ -591,6 +594,10 @@ export type ClipRenderStatus = 'IDLE' | 'QUEUED' | 'RENDERING' | 'COMPLETED' | '
 export type AiModeUsed = 'Online' | 'Local' | 'Fallback';
 
 export type ClipAnalysis = {
+  reviewCandidates?: Array<Pick<ClipCandidate, 'id' | 'startTime' | 'endTime' | 'title' |
+    'transcriptText' | 'bestHook' | 'reason' | 'topic' | 'caption' | 'judgeSource' |
+    'sourceHookScore' | 'standaloneScore' | 'payoffScore'> &
+    { independentReview: 'PASSED' | 'UNREVIEWED' | 'NOT_REVIEWED' | 'LOCAL' }>;
   videoId: string;
   durationSec: number | null;
   targetPlatform: TargetPlatform | null;
@@ -600,6 +607,7 @@ export type ClipAnalysis = {
   defaultClipCount: number;
   candidateAvailability: 'PENDING' | 'AVAILABLE' | 'EXPANSION_REQUIRED';
   clipRequest: {
+    candidateIds?: string[];
     status: ClipRenderStatus;
     outputStyle: OutputStyle | null;
     requestedClipCount: number | null;
@@ -693,6 +701,7 @@ export function getClipResults(videoId: string) {
 
 /** The body of a clip-selection request; also what one-step entry sends ahead of analysis. */
 export type ClipCreationBody = {
+  candidateIds?: string[];
   requestedClipCount: number; outputStyle: OutputStyle; generation?: GenerationRequest | null;
   /** Re-run a finished request with identical settings instead of returning it as-is. */
   regenerate?: boolean;

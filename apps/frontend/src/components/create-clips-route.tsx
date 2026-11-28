@@ -15,12 +15,14 @@ export function CreateClipsView({ session, project, unavailable }: {
     <header className='flex flex-wrap items-end justify-between gap-3'>
       <div>
         <p className='eyebrow'>XeeClip</p>
-        <h1 className='mt-2 text-[30px] font-bold leading-tight tracking-tight sm:text-4xl'>Create clips</h1>
+        <h1 className='mt-2 text-[30px] font-bold leading-tight tracking-tight sm:text-4xl'>{project?.workflow === 'CLIPKARO' ? 'XeeStream' : 'Create clips'}</h1>
         <p className='mt-2 text-sm leading-6 text-muted-foreground sm:text-base'>Turn a long video into short clips.</p>
       </div>
-      {session ? <Link href='/' className='inline-flex h-10 items-center rounded-xl border border-border px-4 text-sm font-medium text-soft hover:bg-tint'>Create another</Link> : null}
+      <Link href={project?.workflow === 'CLIPKARO' || !session ? '/xeestream' : '/'}
+        className='inline-flex min-h-11 items-center rounded-xl border border-border px-4 text-sm font-medium text-soft hover:bg-tint'>
+        {project?.workflow === 'CLIPKARO' ? 'XeeStream projects' : session ? 'Create another' : 'Open XeeStream'}</Link>
     </header>
-    {project ? <CreationSession initialProject={project} />
+    {project ? <CreationSession key={project.id} initialProject={project} />
       : unavailable ? <div role='alert' className='rounded-2xl border border-warning/20 bg-warning/10 p-5 text-sm text-warning-soft'>Your clips could not be loaded right now. Refresh when the processing server is available. Your finished clips remain in <Link className='underline' href='/history'>History</Link>.</div>
         : session ? <div role='status' aria-label='Loading your clips' className='grid gap-3'>
           <div className='skeleton h-20 w-full rounded-2xl' /><div className='skeleton h-14 w-full rounded-2xl' />

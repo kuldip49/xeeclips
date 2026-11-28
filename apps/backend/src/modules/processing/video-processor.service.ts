@@ -57,6 +57,7 @@ import {
 import { applyDeterministicEvidence, ClipIntelligenceService, MultimodalObservation, VisualSignal } from
   './clip-intelligence.service';
 import { ClipCriticService } from './clip-critic.service';
+import { assertClipKaroProjectPolicy, ClipKaroConsentError, CLIPKARO_CONSENT_CODE, CLIPKARO_CONSENT_MESSAGE } from './clipkaro-policy';
 import { normalizeAiProcessingMode } from './ai-processing-mode';
 import { parseProcessingType, parseOutputAspectRatio } from './processing-type';
 import { optimizeClipBoundaries, TranscriptWord } from './clip-boundary-optimizer';
@@ -614,6 +615,7 @@ export class VideoProcessorService implements OnModuleInit, OnModuleDestroy {
       });
       await checkpoint('FAILED', 'PENDING', 0);
       let video = await this.prisma.video.findUniqueOrThrow({ where: { id: videoId } });
+      const clipKaroPro = await assertClipKaroProjectPolicy(this.prisma, video.projectId, performance.effectiveAiMode);
       // The packaging surface chosen for this video. Content generation adapts
       // caption register and hashtag strategy to it; nothing about the clip's
       // meaning or selection depends on it.
@@ -1303,9 +1305,6 @@ export class VideoProcessorService implements OnModuleInit, OnModuleDestroy {
         // over-long caption is trimmed. No claim ever changes here.
         const reviewedCandidates = (await this.clipCritic.review(generatedCandidates))
           .map((candidate) => applyPlatformPackaging(candidate, targetPlatform));
-        await checkpoint(stage, 'COMPLETED', 100);
-        overallProgress = Math.max(overallProgress, 98);
-        await this.setProgress(job, processingJobId, overallProgress);
         const generatedByRange = new Map(reviewedCandidates.map((candidate) =>
           [candidate.rangeKey, candidate]));
         const judgedCandidates = ensureSameVideoHookDiversity(heuristicCandidates.map((candidate) =>
@@ -1316,7 +1315,21 @@ export class VideoProcessorService implements OnModuleInit, OnModuleDestroy {
               ? 'Below the PRIMARY/SECONDARY recommendation threshold; transcript-based content retained'
               : 'Outside the AI creative shortlist; transcript-based content retained',
             promptVersion: CLIP_CONTENT_PROMPT_VERSION }));
-        const candidates = suppressOverlapAndRank(judgedCandidates);
+        let candidates = suppressOverlapAndRank(judgedCandidates);
+        if (clipKaroPro && clipKaroPro.xeeStreamProfile !== 'QUICK') {
+          const ranked = candidates.filter(candidate => candidate.rank != null && !candidate.reject)
+            .sort((left, right) => left.rank! - right.rank!);
+          const reviews = await this.clipCritic.reviewClipKaroMoments(ranked, performance.effectiveAiMode);
+          candidates = candidates.map(candidate => {
+            const review = reviews.get(candidate.rangeKey);
+            if (!review) return candidate;
+            return { ...candidate, evidence: { ...candidate.evidence, clipKaroReview: review },
+              ...(review.status === 'HELD' ? { reject: true, rejectionReason: 'Independent moment review found incomplete context or payoff.' } : {}) };
+          });
+        }
+        await checkpoint(stage, 'COMPLETED', 100);
+        overallProgress = Math.max(overallProgress, 98);
+        await this.setProgress(job, processingJobId, overallProgress);
         performance.finalCandidateCount = candidates.length;
         const recommendation = calculateClipRecommendation(candidates, video.duration ?? 0);
         const selected = candidates.filter((candidate) => !candidate.reject &&
@@ -1488,7 +1501,9 @@ export class VideoProcessorService implements OnModuleInit, OnModuleDestroy {
       // Capacity failures store a safe, product-level reason; the technical detail stays in the log above.
       const busy = isXeeProBusyError(error) ? error : undefined;
       if (busy) performance.providerFailureCategory = busy.category;
-      const message = busy ? XEEPRO_BUSY_MESSAGE : formatProcessingJobError(error).slice(0, 2000);
+      const consentRequired = error instanceof ClipKaroConsentError;
+      const message = busy ? XEEPRO_BUSY_MESSAGE : consentRequired ? CLIPKARO_CONSENT_MESSAGE
+        : formatProcessingJobError(error).slice(0, 2000);
       const mediaError = isMediaProcessingError(error) ? error : undefined;
       await this.prisma.$transaction([
         this.prisma.videoProcessingStage.updateMany({
@@ -1498,7 +1513,7 @@ export class VideoProcessorService implements OnModuleInit, OnModuleDestroy {
         this.prisma.processingJob.update({
           where: { id: processingJobId },
           data: { status: 'FAILED', completedAt: new Date(), error: message,
-            errorCode: busy ? XEEPRO_BUSY : mediaError?.code ?? null,
+            errorCode: busy ? XEEPRO_BUSY : consentRequired ? CLIPKARO_CONSENT_CODE : mediaError?.code ?? null,
             retryable: mediaError ? mediaError.retryable : true,
             telemetry: performance as unknown as Prisma.InputJsonValue }
         })

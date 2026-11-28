@@ -31,8 +31,12 @@ const serializeProject = (project: {
 export class ProjectsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list() {
+  async list(workflow?: string) {
+    if (workflow !== undefined && workflow !== 'XEECLIP' && workflow !== 'CLIPKARO') {
+      throw new BadRequestException('Choose a supported project workflow.');
+    }
     const projects = await this.prisma.project.findMany({
+      ...(workflow ? { where: { workflow } } : {}),
       orderBy: { createdAt: "desc" },
       include: {
         videos: {
@@ -69,10 +73,19 @@ export class ProjectsService {
     return project ? serializeProject(project) : null;
   }
 
-  async create(input: CreateProjectDto) {
+  async create(input: Partial<CreateProjectDto>) {
     if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 120) throw new BadRequestException('Enter a project name of at most 120 characters.');
+    if (input.workflow !== undefined && input.workflow !== 'XEECLIP' && input.workflow !== 'CLIPKARO') {
+      throw new BadRequestException('Choose a supported project workflow.');
+    }
+    if (input.xeeStreamProfile !== undefined &&
+      (input.workflow !== 'CLIPKARO' || (input.xeeStreamProfile !== 'QUICK' && input.xeeStreamProfile !== 'STANDARD'))) {
+      throw new BadRequestException('Choose Quick or Standard for an XeeStream project.');
+    }
     const project = await this.prisma.project.create({
-      data: { name: input.name.trim(), description: typeof input.description === 'string' ? input.description.slice(0, 2000) : undefined },
+      data: { name: input.name.trim(), workflow: input.workflow,
+        xeeStreamProfile: input.workflow === 'CLIPKARO' ? input.xeeStreamProfile ?? 'STANDARD' : undefined,
+        description: typeof input.description === 'string' ? input.description.trim().slice(0, 2000) || undefined : undefined },
       include: { videos: true }
     });
 

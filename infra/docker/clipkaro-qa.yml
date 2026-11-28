@@ -1,0 +1,55 @@
+# Run with --project-name clipkaro-isolated-qa. Compose allocates separate data and network.
+services:
+  postgres:
+    extends: { file: clipper-v1-qa.yml, service: postgres }
+    environment:
+      POSTGRES_DB: clipkaro_isolated_qa
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres -d clipkaro_isolated_qa]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+  redis:
+    extends: { file: clipper-v1-qa.yml, service: redis }
+  minio:
+    extends: { file: clipper-v1-qa.yml, service: minio }
+    image: xeestream-qa-minio:2025-09-07
+    volumes:
+      - minio_data:/data
+  ai-service:
+    extends: { file: clipper-v1-qa.yml, service: ai-service }
+    environment:
+      VISUAL_CACHE_DIR: /tmp/xeestream-visual-cache
+    volumes:
+      - type: bind
+        source: ${XEESTREAM_QA_MODEL_DIR:-../../models}
+        target: /models
+        read_only: true
+  backend:
+    image: xeeclip-backend:clipkaro-isolated-qa
+    command: [sh, -c, 'npm run db:migrate && node dist/main.js']
+    ports: ['127.0.0.1:4259:4000']
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      minio: { condition: service_started }
+      ai-service: { condition: service_started }
+    environment:
+      NODE_ENV: development
+      PORT: 4000
+      DATABASE_URL: postgresql://postgres:disposable-clipper-qa@postgres:5432/clipkaro_isolated_qa
+      REDIS_URL: redis://redis:6379
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      MINIO_ROOT_USER: clipperqa
+      MINIO_ROOT_PASSWORD: disposable-clipper-qa
+      MINIO_BUCKET: clipkaro-isolated-qa
+      AI_SERVICE_URL: http://ai-service:8000
+      FRONTEND_ORIGIN: http://127.0.0.1:3259
+      PASSWORD_HASH_PEPPER: disposable-clipkaro-qa-pepper-20261127
+      XEEPRO_ENABLED: 'false'
+      OPENAI_ENABLED: 'false'
+      AUTH_COOKIE_SECURE: 'false'
+      DEFAULT_USER_CREDITS: 3
+volumes:
+  postgres_data:
+  minio_data:

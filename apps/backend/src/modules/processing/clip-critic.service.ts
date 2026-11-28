@@ -7,6 +7,7 @@ import { fallbackContent, hashtagsGroundedInClip, normalizedHookSimilarity,
 import { LlmProviderError, StrictJsonSchema } from './llm-provider.service';
 import { LlmRouteMetadata, LlmRouterService } from './llm-router.service';
 import { countPerformance } from './performance-telemetry';
+import { reviewClipKaroCandidates } from './clipkaro-critic';
 
 const COMPONENTS = ['hooks', 'caption', 'title', 'hashtags', 'synopsis'] as const;
 export const MAX_COMPONENT_REPAIR_CYCLES = 1;
@@ -159,6 +160,10 @@ function deterministicComponentRepair(candidate: ScoredClipCandidate, components
 export class ClipCriticService {
   private readonly logger = new Logger(ClipCriticService.name);
   constructor(private readonly router: LlmRouterService = new LlmRouterService()) {}
+
+  reviewClipKaroMoments(candidates: ScoredClipCandidate[], aiMode: unknown) {
+    return reviewClipKaroCandidates(this.router, candidates, aiMode);
+  }
 
   async review(candidates: ScoredClipCandidate[]) {
     const results: ScoredClipCandidate[] = new Array(candidates.length);

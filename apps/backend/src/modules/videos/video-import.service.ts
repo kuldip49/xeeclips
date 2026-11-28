@@ -1,4 +1,5 @@
 import { generationCapabilities, assertNewProcessingMode } from '../processing/generation-availability';
+import { assertClipKaroPolicy, assertClipKaroProjectPolicy } from '../processing/clipkaro-policy';
 import { ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy,
   OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
@@ -168,7 +169,8 @@ export class VideoImportService implements OnModuleInit, OnModuleDestroy {
       'Confirm you have the right to process this video.');
     requireSourceProvider(parsed.provider);
     if (typeof body.projectId !== 'string') throw new ImportError('INVALID_PROJECT', 'Select a project.');
-    const project = await this.prisma.project.findUnique({ where: { id: body.projectId }, select: { id: true } });
+    const project = await this.prisma.project.findUnique({ where: { id: body.projectId },
+      select: { id: true, workflow: true, user: { select: { aiProcessingConsentAt: true } } } });
     if (!project) throw new NotFoundException('Project not found');
     const settings = {
       aiMode: normalizeAiProcessingMode(body.aiMode),
@@ -179,6 +181,7 @@ export class VideoImportService implements OnModuleInit, OnModuleDestroy {
     // One-step entry: the chosen template/count/brief travel with the import and are handed
     // to clip selection once the canonical Video's analysis completes.
     const autoGeneration = parseAutoGeneration(body.generationRequest);
+    assertClipKaroPolicy(project, settings.aiMode, !!autoGeneration);
     const autoGenerationJson = autoGeneration
       ? autoGeneration as unknown as Prisma.InputJsonValue : Prisma.DbNull;
     const where = { projectId_provider_externalVideoId: {
@@ -223,6 +226,7 @@ export class VideoImportService implements OnModuleInit, OnModuleDestroy {
     await tx.$queryRaw`SELECT id FROM "VideoImport" WHERE id = ${row.id} FOR UPDATE`;
     row = await tx.videoImport.findUniqueOrThrow({ where: { id: row.id } });
     assertNewProcessingMode(row.aiMode);
+    await assertClipKaroProjectPolicy(this.prisma, row.projectId, row.aiMode);
     if (!row.autoGeneration) return row;
     const reservation = row.creditReservationKey ? await tx.creditReservation.findUnique({ where: { jobKey: row.creditReservationKey } }) : null;
     if (reservation?.status === 'RESERVED') return row;

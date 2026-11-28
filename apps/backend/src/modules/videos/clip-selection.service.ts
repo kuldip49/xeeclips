@@ -2,6 +2,7 @@ import { checkpointOperation } from '../auth/operation-checkpoint';
 import { assertNewProcessingMode, assertProviderNotBusy, isXeeProBusyError, runInProviderBusyScope, XEEPRO_BUSY,
   XEEPRO_BUSY_MESSAGE, XeeProBusyError } from '../processing/generation-availability';
 import { isXeeFree } from '../processing/execution-policy';
+import { assertClipKaroProjectPolicy, ClipKaroConsentError, CLIPKARO_CONSENT_CODE, CLIPKARO_CONSENT_MESSAGE } from '../processing/clipkaro-policy';
 import type { CampaignGenerationContext } from '@ai-content-platform/shared';
 import { rankCampaignCandidates } from '../campaigns/campaign-rules';
 import { diversifyOrder } from '../free/free-moments';
@@ -68,6 +69,7 @@ export type GenerationRequest = {
 export type ClipCreationRequest = {
   generationMode?: 'ONLINE' | 'FALLBACK_ONLY'; requestedClipCount: unknown; outputStyle: OutputStyle | null;
   generation?: GenerationRequest | null;
+  candidateIds?: string[];
   /** An explicit user "generate again": a finished identical request is re-run (fresh
    * renders under a new request key) instead of being answered as already satisfied. */
   regenerate?: boolean };
@@ -102,10 +104,17 @@ export function parseClipCreationRequest(value: unknown): ClipCreationRequest {
   const requestedClipCount = body.requestedClipCount ?? body.count;
   if (requestedClipCount === undefined)
     throw new BadRequestException('requestedClipCount is required');
+  const ids = body.candidateIds;
+  if (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.length > 30 ||
+    ids.some(id => typeof id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) ||
+    new Set(ids).size !== ids.length)) {
+    throw new BadRequestException('Select distinct clip candidates.');
+  }
   return {
     requestedClipCount,
     outputStyle: body.outputStyle == null ? null : parseOutputStyle(body.outputStyle),
     generation: parseGenerationRequest(body.generation),
+    ...(ids === undefined ? {} : { candidateIds: ids as string[] }),
     regenerate: body.regenerate === true
   };
 }
@@ -461,7 +470,8 @@ export class ClipSelectionService {
 
   private async loadVideo(videoId: string) {
     const video = await this.prisma.video.findUnique({ where: { id: videoId },
-      include: { processingJobs: { orderBy: { createdAt: 'desc' }, take: 1 } } });
+      include: { project: { select: { workflow: true } },
+        processingJobs: { orderBy: { createdAt: 'desc' }, take: 1 } } });
     if (!video) throw new NotFoundException('Video not found');
     const job = video.processingJobs[0] ?? null;
     return { video, job: job ? await this.recoverStaleRender(job) : null };
@@ -503,9 +513,24 @@ export class ClipSelectionService {
       : job?.status === 'FAILED' ? 'FAILED' : 'ANALYZING';
     const maxClipCount = analysisStatus === 'READY' ? maxClipCountForDuration(video.duration) : 0;
     let usableCandidateCount = 0;
+    let reviewCandidates: Array<Pick<ClipCandidate, 'id' | 'startTime' | 'endTime' |
+      'title' | 'transcriptText' | 'bestHook' | 'reason' | 'topic' | 'caption' |
+      'judgeSource' | 'sourceHookScore' | 'standaloneScore' | 'payoffScore'> &
+      { independentReview: 'PASSED' | 'UNREVIEWED' | 'NOT_REVIEWED' | 'LOCAL' }> | undefined;
     if (analysisStatus === 'READY') {
       const candidates = await this.prisma.clipCandidate.findMany({ where: { videoId } });
-      usableCandidateCount = orderCandidatesForSelection(candidates, video.duration).ordered.length;
+      const { ordered } = orderCandidatesForSelection(candidates, video.duration);
+      usableCandidateCount = ordered.length;
+      if (video.project?.workflow === 'CLIPKARO') {
+        reviewCandidates = ordered.map(({ id, startTime, endTime, title, transcriptText, bestHook,
+          reason, topic, caption, judgeSource, sourceHookScore, standaloneScore, payoffScore, evidence }) => {
+          const status = jsonObject(jsonObject(evidence).clipKaroReview).status;
+          const independentReview = isXeeFree(job?.aiMode) ? 'LOCAL'
+            : status === 'PASSED' || status === 'UNREVIEWED' ? status : 'NOT_REVIEWED';
+          return { id, startTime, endTime, title, transcriptText, bestHook, reason, topic, caption,
+            judgeSource, sourceHookScore, standaloneScore, payoffScore, independentReview };
+        });
+      }
     }
     return {
       videoId,
@@ -514,6 +539,7 @@ export class ClipSelectionService {
       analysisStatus,
       rejectionMessage: tooLong ? VIDEO_TOO_LONG_MESSAGE : null,
       maxClipCount,
+      ...(reviewCandidates === undefined ? {} : { reviewCandidates }),
       defaultClipCount: defaultClipCountForMax(maxClipCount),
       candidateAvailability: analysisStatus !== 'READY' ? 'PENDING'
         : usableCandidateCount > 0 ? 'AVAILABLE' : 'EXPANSION_REQUIRED',
@@ -522,6 +548,7 @@ export class ClipSelectionService {
         outputStyle: job.outputStyle,
         requestedClipCount: job.requestedClipCount,
         returnedClipCount: job.selectedCandidateIds.length,
+        ...(reviewCandidates === undefined ? {} : { candidateIds: job.requestedCandidateIds }),
         deliveryStatus: deliveryState(job),
         requestedTemplate: templateForJob(job),
         effectiveTemplate: templateForJob(job),
@@ -608,6 +635,20 @@ export class ClipSelectionService {
     const requestedClipCount = validateRequestedClipCount(request.requestedClipCount, maxClipCount);
     if (!job || job.status !== 'COMPLETED')
       throw new ConflictException('Video analysis is not complete yet');
+    const candidateIds = [...(request.candidateIds ?? [])].sort();
+    const reviewMode = video.project?.workflow === 'CLIPKARO';
+    if (reviewMode) await assertClipKaroProjectPolicy(this.prisma, video.projectId, executionMode);
+    if ((reviewMode && !request.generation?.campaign) || candidateIds.length) {
+      if (!reviewMode || request.generation?.campaign || candidateIds.length !== requestedClipCount ||
+          new Set(candidateIds).size !== candidateIds.length) {
+        throw new BadRequestException('Select the clip candidates you want to render.');
+      }
+      const candidates = await this.prisma.clipCandidate.findMany({ where: { videoId } });
+      const usable = new Set(orderCandidatesForSelection(candidates, video.duration).ordered.map(item => item.id));
+      if (candidateIds.some(id => !usable.has(id))) {
+        throw new BadRequestException('A selected clip is no longer available. Refresh your candidates.');
+      }
+    }
     // Brief interpretation may call the Pro provider. If it is busy the request ends here (HTTP 503 XEEPRO_BUSY), before a credit
     // is reserved or any state is written; it never continues on the local interpreter under a Pro label.
     let generationSettings = await runInProviderBusyScope(async () => {
@@ -624,6 +665,7 @@ export class ClipSelectionService {
     const generationKey = generationSettings?.key ?? '';
     const identical = (current: ProcessingJob) => current.outputStyle === outputStyle &&
       current.requestedClipCount === requestedClipCount &&
+      (current.requestedCandidateIds ?? []).join(',') === candidateIds.join(',') &&
       (readGenerationSettings(current.generationSettings)?.key ?? '') === generationKey;
     const alreadySatisfied = async (current: ProcessingJob) => {
       if (isActiveRender(current)) {
@@ -639,7 +681,13 @@ export class ClipSelectionService {
         current.selectedCandidateIds.length === requestedClipCount;
     };
     if (await alreadySatisfied(job)) {
-      if(job.clipRenderStatus === 'COMPLETED' && job.creditReservationKey) await this.usage.settle(job.creditReservationKey, false);
+      if (job.clipRenderStatus === 'COMPLETED' && job.creditReservationKey) {
+        if (candidateIds.length && job.clipRequestedAt) {
+          await this.settleRequest({ videoId, processingJobId: job.id, requestedAt: job.clipRequestedAt.toISOString() });
+        } else {
+          await this.usage.settle(job.creditReservationKey, false);
+        }
+      }
       return this.getAnalysis(videoId);
     }
 
@@ -647,9 +695,10 @@ export class ClipSelectionService {
     // Conditional claim so concurrent POSTs cannot both start a request.
     const claimed = await this.prisma.$transaction(async tx => {
       const result = await tx.processingJob.updateMany({
-      where: { id: job.id, OR: [{ clipRenderStatus: null },
+      where: { id: job.id, ...(candidateIds.length ? { status: 'COMPLETED', clipRequestedAt: job.clipRequestedAt } : {}),
+        OR: [{ clipRenderStatus: null },
         { clipRenderStatus: { notIn: ACTIVE_RENDER_STATES } }] },
-      data: { outputStyle, requestedClipCount, maxClipCount,
+      data: { outputStyle, requestedClipCount, maxClipCount, requestedCandidateIds: candidateIds,
         generationSettings: generationSettings
           ? generationSettings as unknown as Prisma.InputJsonValue : Prisma.DbNull,
         processingType: processingTypeForOutputStyle(outputStyle), selectedCandidateIds: [],
@@ -686,10 +735,12 @@ export class ClipSelectionService {
       error instanceof Error ? error.stack ?? error.message : String(error)}`);
     // A busy XeePro provider is stored as a safe product-level reason (never the provider's text) with a stable code.
     const busy = isXeeProBusyError(error) ? error : undefined;
+    const consentRequired = error instanceof ClipKaroConsentError;
     await this.prisma.processingJob.updateMany({ where: { id: request.processingJobId,
       clipRequestedAt: new Date(request.requestedAt), clipRenderStatus: { in: ACTIVE_RENDER_STATES } },
     data: busy ? { clipRenderStatus: 'FAILED', clipRenderError: XEEPRO_BUSY_MESSAGE, errorCode: XEEPRO_BUSY }
-      : { clipRenderStatus: 'FAILED', clipRenderError: message } }).catch(() => undefined);
+      : consentRequired ? { clipRenderStatus: 'FAILED', clipRenderError: CLIPKARO_CONSENT_MESSAGE, errorCode: CLIPKARO_CONSENT_CODE }
+        : { clipRenderStatus: 'FAILED', clipRenderError: message } }).catch(() => undefined);
     await this.settleRequest(request);
   }
 
@@ -725,10 +776,14 @@ export class ClipSelectionService {
     try {
       await update({ clipRenderStatus: 'RENDERING', clipRenderStartedAt: new Date() });
       const video = await this.prisma.video.findUniqueOrThrow({ where: { id: request.videoId } });
+      if (job.requestedCandidateIds?.length) {
+        await assertClipKaroProjectPolicy(this.prisma, video.projectId, job.aiMode);
+      }
       await this.render(video, job.id, job.requestedClipCount,
         job.maxClipCount ?? maxClipCountForDuration(video.duration), job.outputStyle, update,
         readGenerationSettings(job.generationSettings),
-        readGenerationSettings(job.generationSettings)?.generationMode ?? (readGenerationSettings(job.generationSettings)?.campaign ? (readGenerationSettings(job.generationSettings)!.campaign!.mode==='XEEPRO'?'ONLINE':'FALLBACK_ONLY') : String(jsonObject(job.telemetry).effectiveAiMode ?? job.aiMode)), request.requestedAt);
+        readGenerationSettings(job.generationSettings)?.generationMode ?? (readGenerationSettings(job.generationSettings)?.campaign ? (readGenerationSettings(job.generationSettings)!.campaign!.mode==='XEEPRO'?'ONLINE':'FALLBACK_ONLY') : String(jsonObject(job.telemetry).effectiveAiMode ?? job.aiMode)), request.requestedAt,
+        job.requestedCandidateIds);
       await this.settleRequest(request);
       // Styling runs after delivery, in the editor, on each clip's own project.
       if (this.hooks.afterDelivery) void this.hooks.afterDelivery(request.videoId).catch((error) =>
@@ -743,10 +798,12 @@ export class ClipSelectionService {
   private async render(video: Video, jobId: string, requestedClipCount: number,
     maxClipCount: number, outputStyle: OutputStyle, update: RequestUpdate,
     generation: StoredGenerationSettings | null = null, aiMode = 'FALLBACK_ONLY',
-    requestedAt?: string) {
+    requestedAt?: string, requestedCandidateIds: string[] = []) {
     const started = Date.now();
     let candidates = await this.prisma.clipCandidate.findMany({ where: { videoId: video.id } });
     let { ordered } = orderCandidatesForSelection(candidates, video.duration);
+    const explicitSelection = new Set(requestedCandidateIds);
+    if (explicitSelection.size) ordered = ordered.filter(candidate => explicitSelection.has(candidate.id));
     // XeeFree: reorder the canonical list for diversity (angle, key phrases, speakers, temporal spread). The order is deterministic and
     // prefix-stable, so asking for more clips later never changes the clips already delivered.
     if (isXeeFree(aiMode)) ordered = diversifyOrder(ordered);
@@ -772,7 +829,7 @@ export class ClipSelectionService {
       this.logger.log(JSON.stringify({ event: 'clip_intent_ranking', videoId: video.id, ...intentSummary }));
       return ranked.ordered;
     };
-    ordered = await applyIntent(ordered);
+    if (!explicitSelection.size) ordered = await applyIntent(ordered);
     const initialUsable = ordered.length;
     let additionalCandidateCount = 0;
     let candidateExpansionTriggered = false;
@@ -966,6 +1023,10 @@ export class ClipSelectionService {
         if (busyError) throw busyError;
         if (fatalError) throw fatalError;
         if (selectedByIndex.size >= requestedClipCount) break;
+        if (explicitSelection.size) {
+          stopReason = 'SELECTED_CANDIDATES_COULD_NOT_ALL_RENDER';
+          break;
+        }
         candidateExpansionTriggered = true;
         const accept = intent && intent.topics.length ? (text: string) => matchesIntent(text, intent) : undefined;
         // Distinct moments first; once those are exhausted, the fill tiers make sure the request
@@ -1042,7 +1103,9 @@ export class ClipSelectionService {
       .sort(([a], [b]) => a.localeCompare(b)).map(([reason, count]) => `${reason}=${count}`);
     const offIntent = intentSummary && Number(intentSummary['excludedCount']) > 0
       ? ` ${String(intentSummary['excludedCount'])} moments did not match your brief and were left out.` : '';
-    const shortfallMessage = shortfall ? `Requested ${requestedClipCount}; delivered ${
+    const shortfallMessage = shortfall && explicitSelection.size
+      ? `Rendered ${deliveredClipCount} of ${requestedClipCount} selected clips. The remaining selections did not pass render checks.`
+      : shortfall ? `Requested ${requestedClipCount}; delivered ${
       deliveredClipCount}. Reason: ${shortfallReason}.${offIntent} No additional distinct usable clips remained after hard validation and ` +
       `deterministic repair. Unusable candidates: ${unusableCandidateCount}. Hard failures: ${
         reasons.length ? reasons.join(', ') : 'none'}; repair failures: ${repairableRejectedCount}.` : null;

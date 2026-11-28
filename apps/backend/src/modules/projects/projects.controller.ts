@@ -1,11 +1,11 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
   NotFoundException,
   Param,
-  Post
+  Post,
+  Query
 } from "@nestjs/common";
 import { CreateProjectDto } from "./dto/create-project.dto";
 import { ProjectsService } from "./projects.service";
@@ -15,8 +15,8 @@ export class ProjectsController {
   constructor(private readonly projectsService: ProjectsService) {}
 
   @Get()
-  listProjects() {
-    return this.projectsService.list();
+  listProjects(@Query('workflow') workflow?: string) {
+    return this.projectsService.list(workflow);
   }
 
   @Get(":id")
@@ -32,13 +32,6 @@ export class ProjectsController {
 
   @Post()
   createProject(@Body() body: CreateProjectDto) {
-    if (!body.name?.trim()) {
-      throw new BadRequestException("Project name is required");
-    }
-
-    return this.projectsService.create({
-      name: body.name.trim(),
-      description: body.description?.trim() || undefined
-    });
+    return this.projectsService.create(body ?? {});
   }
 }

@@ -1,0 +1,9 @@
+# ClipKaro implementation plan
+
+1. Finish discovery and establish a regression baseline. Record upstream validation limits and existing working tree changes in the audit.
+2. Add a dedicated static entry and a persistent project mode. Use an additive migration and default existing projects to the original workflow. Keep direct upload and approved imports on existing routes. Keep tier and workflow separate.
+3. Connect source analysis, coverage and candidate review to the existing pipeline. Enable explicit selection through the existing queue and credit operation where the result is the same billable Create Clips operation. Confirm that candidate IDs are current, usable and owned. Preserve selection across reload and retry. Do not silently substitute a rejected selection.
+4. Deliver generated clips through the canonical editor, quality gates, export and History. Verify authenticated media, settlement, retry, reload and edit revision behavior in isolation.
+5. Add blinded Standard critic outcomes with source evidence and bounded proposals through the existing Pro router. Keep Free deterministic and show reviewer provenance. Add Deep only after ordered source slices, join context, independent honesty roles and editor/export time maps are verified.
+6. Add supported local media improvements in order of dependence. First cover word corrections and Hindi/Hinglish fixtures, then speaker activity, split layouts, pause cleanup and game/webcam options. Use owned assets for branding. External B-roll, publishing, live ingest and new pricing require separate product decisions.
+7. Certify the new mode and existing Create, Quick Reframe, editor, History, account and campaign flows before any release. Test long-source coverage, concurrent submissions, cross-account reads and writes, zero cloud calls for Free, Pro consent and provider failure, major browser sizes, and playable rendered exports in isolated QA. Report actual outcomes.

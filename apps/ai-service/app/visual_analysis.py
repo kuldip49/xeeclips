@@ -34,6 +34,7 @@ def _number(name: str, default: float, minimum: float, maximum: float) -> float:
 class VisualConfig:
     enabled: bool = field(default_factory=lambda: _flag("VISUAL_INTELLIGENCE_ENABLED"))
     model_dir: Path = field(default_factory=lambda: Path(os.getenv("VISUAL_MODEL_DIR", "/models/visual")))
+    yolo_enabled: bool = field(default_factory=lambda: _flag("VISUAL_YOLO_ENABLED"))
     yolo_model: str = field(default_factory=lambda: os.getenv("YOLO_MODEL", "yolo26n.pt"))
     profile: str = field(default_factory=lambda: os.getenv(
         "VISUAL_ANALYSIS_PROFILE", "BALANCED").strip().upper())
@@ -156,7 +157,7 @@ class VisualRuntime:
         logger.warning("Visual subsystem unavailable subsystem=%s error=%s", subsystem, message)
 
     def load_yolo(self, config: VisualConfig) -> Any | None:
-        if self.yolo is not None or "yolo" in self.failures:
+        if not config.yolo_enabled or self.yolo is not None or "yolo" in self.failures:
             return self.yolo
         try:
             from ultralytics import YOLO
@@ -748,7 +749,8 @@ def _cache_path(video_path: Path, chunks: list[tuple[int, float, float]],
         "profile": config.profile, "sampleInterval": config.sample_interval_sec,
         "maxFrames": config.max_frames, "expensiveMaxFrames": config.expensive_max_frames,
         "timeBudget": config.time_budget_sec,
-        "yoloModel": config.yolo_model, "yoloConfidence": config.yolo_confidence,
+        "yoloEnabled": config.yolo_enabled, "yoloModel": config.yolo_model,
+        "yoloConfidence": config.yolo_confidence,
         "yoloImgSize": config.yolo_imgsz, "yoloBatchSize": config.yolo_batch_size,
         "yoloClasses": config.yolo_classes,
         "ocr": [config.ocr_enabled, config.ocr_max_frames, config.effective_ocr_ratio],

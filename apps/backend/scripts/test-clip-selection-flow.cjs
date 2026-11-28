@@ -28,6 +28,7 @@ const { ClipInfrastructureError } = require('../dist/modules/videos/clip-export.
 const { MediaProcessingError, isRetryableErrorCode } = require('../dist/modules/processing/media-probe');
 const { forceLandscapeEditorialFrame } = require('../dist/modules/videos/clip-export.service');
 const { fallbackEditPlan } = require('../dist/modules/editing/edit-plan');
+const { assertClipKaroPolicy } = require('../dist/modules/processing/clipkaro-policy');
 
 const minutes = (value) => value * 60;
 
@@ -693,6 +694,67 @@ async function testInfrastructureFailureStopsSelection() {
     'infrastructure failure cannot become a content shortfall');
 }
 
+async function testClipKaroSelection() {
+  const [best, chosen, rejected, foreign] = [1, 2, 3, 4].map(n =>
+    `00000000-0000-4000-8000-00000000000${n}`);
+  const candidates = [candidate(best, 90, 0), candidate(chosen, 80, 1),
+    candidate(rejected, 70, 2, { reject: true })];
+  const store = fakeStore({ aiMode: 'FALLBACK_ONLY', telemetry: { effectiveAiMode: 'FALLBACK_ONLY' },
+    clipRequestedAt: null }, { candidates });
+  store.prisma.generatedClip.count = async () => 0;
+  const originalFind = store.prisma.video.findUnique;
+  store.prisma.video.findUnique = async () => ({ ...await originalFind(), project: { workflow: 'CLIPKARO' } });
+  const dispatcher = fakeDispatcher();
+  const attempted = [];
+  const service = new ClipSelectionService(store.prisma, {
+    export: async (_source, item) => { attempted.push(item.id); throw new Error('Fixture render failed'); }
+  }, dispatcher);
+  const request = ids => parseClipCreationRequest({ requestedClipCount: ids.length, outputStyle: 'NORMAL', candidateIds: ids });
+  assert.throws(() => request([chosen, chosen]), /distinct/);
+  assert.throws(() => request(['unsafe']), /distinct/);
+  await assert.rejects(() => service.create('vid', { requestedClipCount: 1, outputStyle: 'NORMAL' }), /Select the clip/);
+  for (const unavailable of [rejected, foreign]) {
+    await assert.rejects(() => service.create('vid', request([unavailable])), /no longer available/);
+  }
+  assert.equal(dispatcher.dispatched.length, 0);
+  const analysis = await service.create('vid', request([chosen]));
+  assert.deepEqual(analysis.reviewCandidates.map(item => item.id), [best, chosen]);
+  assert.deepEqual(analysis.clipRequest.candidateIds, [chosen]);
+  await service.create('vid', request([chosen]));
+  assert.equal(new Set(dispatcher.dispatched.map(clipRenderQueueJobId)).size, 1);
+  await service.processRequest(dispatcher.dispatched[0]);
+  assert.deepEqual(attempted, [chosen], 'a failed selection never renders an unselected candidate');
+  assert.equal(store.job.clipRenderStatus, 'FAILED');
+  assert.match(store.job.clipRenderError, /0 of 1 selected clips/);
+  assert.equal((await store.prisma.creditReservation.findUnique({
+    where: { jobKey: store.job.creditReservationKey }
+  })).status, 'REFUNDED');
+
+  const delivered = fakeStore({ aiMode: 'FALLBACK_ONLY', telemetry: { effectiveAiMode: 'FALLBACK_ONLY' } }, { candidates });
+  const readDelivered = delivered.prisma.video.findUnique;
+  delivered.prisma.video.findUnique = async () => ({ ...await readDelivered(), project: { workflow: 'CLIPKARO' } });
+  const successfulDispatcher = fakeDispatcher();
+  const successful = new ClipSelectionService(delivered.prisma, { export: async (_source, item) => {
+    assert.equal(item.id, chosen);
+    return { id: 'generated-result' };
+  } }, successfulDispatcher);
+  await successful.create('vid', request([chosen]));
+  await successful.processRequest(successfulDispatcher.dispatched[0]);
+  const saved = await successful.create('vid', request([chosen]));
+  assert.equal(successfulDispatcher.dispatched.length, 1);
+  assert.equal(saved.clipRequest.status, 'COMPLETED');
+  assert.deepEqual(saved.clipRequest.candidateIds, [chosen]);
+  assert.deepEqual(delivered.job.selectedCandidateIds, [chosen]);
+  assert.equal((await delivered.prisma.creditReservation.findUnique({
+    where: { jobKey: delivered.job.creditReservationKey }
+  })).status, 'CONSUMED');
+
+  assert.doesNotThrow(() => assertClipKaroPolicy({ workflow: 'CLIPKARO' }, 'FALLBACK_ONLY'));
+  assert.throws(() => assertClipKaroPolicy({ workflow: 'CLIPKARO' }, 'ONLINE'), /Allow AI processing/);
+  assert.doesNotThrow(() => assertClipKaroPolicy({ workflow: 'CLIPKARO', user: { aiProcessingConsentAt: new Date() } }, 'ONLINE'));
+  assert.throws(() => assertClipKaroPolicy({ workflow: 'CLIPKARO' }, 'FALLBACK_ONLY', true), /Review clip candidates/);
+}
+
 async function main() {
   testDurationMatrix();
   testCountValidation();
@@ -711,6 +773,7 @@ async function main() {
   await testIdempotentRequests();
   await testStaleRenderRecovery();
   await testInfrastructureFailureStopsSelection();
+  await testClipKaroSelection();
   console.log(JSON.stringify({ clipSelectionFlow: true, jobLevelAiModeLabel: true,
     variantsCoexist: true, idempotentRequests: true, staleRenderRecovery: true }));
 }

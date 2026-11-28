@@ -22,10 +22,14 @@ import {
   getPublicApiBaseUrl,
   getClipAnalysis,
   getClipResults,
+  getTranscript,
+  getVideoUnderstanding,
   type ClipAnalysis,
   type ClipCard,
   type ClipResults,
-  type Video
+  type Transcript,
+  type Video,
+  type VideoUnderstanding
 } from '@/lib/api';
 import {
   canCreateClips,
@@ -271,7 +275,7 @@ function ResultCard({ clip, onRetry }: { clip: ClipCard; onRetry: () => Promise<
 
 const EMPTY_CHOICES: GenerationChoices = { look: null, components: {}, brief: '', reference: null };
 
-export function ClipCreationPanel({ video }: { video: Video }) {
+export function ClipCreationPanel({ video, reviewMode = false }: { video: Video; reviewMode?: boolean }) {
   const { user } = useAuth();
   const noCredits = user?.role !== 'ADMIN' && (user?.creditBalance ?? 0) <= 0;
   const job = video.processingJobs?.[0];
@@ -291,7 +295,26 @@ export function ClipCreationPanel({ video }: { video: Video }) {
   const [savedStyles, setSavedStyles] = useState<SavedStyle[]>([]);
   const [resolution, setResolution] = useState<CreativeResolution | null>(null);
   const [resolving, setResolving] = useState(false);
-  const [count, setCount] = useState(1);
+  const [requestedCount, setCount] = useState(1);
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const selectedIds = selection ?? analysis?.clipRequest?.candidateIds ?? [];
+  const count = reviewMode ? selectedIds.length : requestedCount;
+  const sourcePlayer = useRef<HTMLVideoElement>(null);
+  const [understanding, setUnderstanding] = useState<VideoUnderstanding | null>(null);
+  const [captionReviewId, setCaptionReviewId] = useState<string | null>(null);
+  const [captionSource, setCaptionSource] = useState<Transcript | null>(null);
+  const [loadingCaptionSource, setLoadingCaptionSource] = useState(false);
+  const [captionReviewError, setCaptionReviewError] = useState(false);
+  const uncertainWords = useMemo(() => {
+    const candidate = analysis?.reviewCandidates?.find(item => item.id === captionReviewId);
+    if (!candidate || !captionSource) return [];
+    return captionSource.segments
+      .filter(segment => segment.end > candidate.startTime && segment.start < candidate.endTime)
+      .flatMap(segment => Array.isArray(segment.words) ? segment.words : [])
+      .filter(word => word.start >= candidate.startTime && word.end <= candidate.endTime &&
+        typeof word.confidence === 'number' && word.confidence < 0.55)
+      .slice(0, 40);
+  }, [analysis?.reviewCandidates, captionReviewId, captionSource]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Backend request state is authoritative; QUEUED and RENDERING are both in progress.
@@ -313,6 +336,36 @@ export function ClipCreationPanel({ video }: { video: Video }) {
     setResults(nextResults);
     return nextAnalysis;
   }, [video.id]);
+
+  useEffect(() => {
+    if (!reviewMode || !analysisDone) return;
+    let active = true;
+    void getVideoUnderstanding(video.id).then(value => {
+      if (active) setUnderstanding(value);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [analysisDone, reviewMode, video.id]);
+
+  function previewAt(seconds: number) {
+    const player = sourcePlayer.current;
+    if (!player) return;
+    player.currentTime = seconds;
+    player.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function reviewCaptionWords(id: string) {
+    setCaptionReviewId(id);
+    if (captionSource || loadingCaptionSource) return;
+    setCaptionReviewError(false);
+    setLoadingCaptionSource(true);
+    try {
+      setCaptionSource(await getTranscript(video.id));
+    } catch {
+      setCaptionReviewError(true);
+    } finally {
+      setLoadingCaptionSource(false);
+    }
+  }
 
   // Initial load once analysis is finished; restores a previous request's choices.
   useEffect(() => {
@@ -388,8 +441,13 @@ export function ClipCreationPanel({ video }: { video: Video }) {
     try {
       // Pressing the button is always an explicit request: when the settings match what is
       // already served, ask the backend to generate again rather than return the old result.
-      await createClips(video.id, { requestedClipCount: count, outputStyle, generation: payload,
-        regenerate: analysis.clipRequest?.status === 'COMPLETED' });
+      if (reviewMode) {
+        await createClips(video.id, { requestedClipCount: count, outputStyle, generation: payload,
+          candidateIds: selectedIds });
+      } else {
+        await createClips(video.id, { requestedClipCount: count, outputStyle, generation: payload,
+          regenerate: analysis.clipRequest?.status === 'COMPLETED' });
+      }
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Clips could not be created.');
@@ -451,13 +509,13 @@ export function ClipCreationPanel({ video }: { video: Video }) {
       <div className='flex items-start gap-3'>
         <Sparkles className='mt-0.5 shrink-0 text-primary-soft' size={20} aria-hidden />
         <div><h3 className='text-lg font-semibold'>Create clips</h3>
-          <p className='text-sm text-muted-foreground'>Everything below is optional — pick a count and go, or shape the look and tell us what to find.</p></div>
+          <p className='text-sm text-muted-foreground'>{reviewMode ? 'Choose a look for the moments you selected.' : 'Pick a count and go, or shape the look and tell us what to find.'}</p></div>
       </div>
       <GenerationSetup videoId={video.id} catalog={catalog} savedStyles={savedStyles} choices={choices}
-        onChange={setChoices} resolution={resolution} resolving={resolving} disabled={submitting} />
+        onChange={setChoices} resolution={resolution} resolving={resolving} disabled={submitting} selectedMoments={reviewMode} />
       <div className='grid gap-3 border-t border-border pt-5'>
         <p className='text-sm text-soft'>Maximum clips for this video: <span className='font-semibold text-foreground'>{max}</span></p>
-        <div className='flex items-center justify-between gap-4 sm:justify-start'>
+        {!reviewMode && <div className='flex items-center justify-between gap-4 sm:justify-start'>
           <span className='text-sm font-medium'>Number of clips</span>
           <div className='flex items-center gap-1.5 rounded-2xl border border-border bg-surface p-1'>
             <Button type='button' size='icon' variant='ghost' className='h-11 w-11 rounded-xl sm:h-9 sm:w-9' aria-label='Fewer clips'
@@ -466,18 +524,83 @@ export function ClipCreationPanel({ video }: { video: Video }) {
             <Button type='button' size='icon' variant='ghost' className='h-11 w-11 rounded-xl sm:h-9 sm:w-9' aria-label='More clips'
               disabled={busy || count >= max} onClick={() => setCount((value) => clampClipCount(value + 1, max))}><Plus size={17} /></Button>
           </div>
-        </div>
+        </div>}
+        {reviewMode && <p className='text-sm text-muted-foreground'>One credit per render request for accounts that use credits. The credit is returned if no clip is delivered.</p>}
         {noCredits && <p className='text-sm text-soft'>You've used your available generations.</p>}
         <Button className='h-12 w-full rounded-2xl text-base sm:h-11 sm:w-auto sm:justify-self-start sm:rounded-xl sm:text-sm' disabled={!canCreate}
           onClick={() => void submit()}>
           {busy ? <><Loader2 className='animate-spin' size={16} />Creating clips...</>
-            : `${regenerating ? 'Regenerate' : 'Create'} ${count} Clip${count === 1 ? '' : 's'}`}
+            : reviewMode ? `Render selected clips (${count})`
+              : `${regenerating ? 'Regenerate' : 'Create'} ${count} Clip${count === 1 ? '' : 's'}`}
         </Button>
         {!outputStyle ? <p className='text-xs text-faint'>Choose a look to continue.</p> : null}
         {outputStyle && max < 1 ? <p className='text-xs text-faint'>No clips can be created from this video.</p> : null}
       </div>
     </div>;
   return <section className='grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5' aria-label='Create clips'>
+    {reviewMode && <section className='grid gap-3 rounded-2xl border border-border bg-surface p-4 sm:p-5' aria-labelledby='candidate-review'>
+      <h2 id='candidate-review' className='text-xl font-semibold'>Review candidates</h2>
+      <p className='text-sm text-muted-foreground'>Select up to {max} moments. Use Preview to jump to a moment in the source video.</p>
+      <video ref={sourcePlayer} controls playsInline preload='metadata' aria-label='Source video'
+        src={`${getPublicApiBaseUrl()}/videos/${encodeURIComponent(video.id)}/file`}
+        className='max-h-80 w-full rounded-xl bg-black' />
+      {understanding?.chapters.length ? <details className='rounded-xl border border-border p-3'>
+        <summary className='min-h-10 cursor-pointer py-2 font-medium'>Source chapters</summary>
+        <ol className='grid gap-1'>
+          {understanding.chapters.map(chapter => <li key={chapter.startTime}>
+            <button type='button' className='min-h-11 text-left text-sm text-primary-soft underline'
+              onClick={() => previewAt(chapter.startTime)}>{clipDuration(chapter.startTime)} · {chapter.title}</button>
+            {chapter.summary && <p className='text-sm text-muted-foreground'>{chapter.summary}</p>}
+          </li>)}
+        </ol>
+      </details> : null}
+      {!analysis.reviewCandidates?.length && <p role='status'>No usable moments were found in this video.</p>}
+      {analysis.reviewCandidates?.map(candidate => {
+        const checked = selectedIds.includes(candidate.id);
+        return <article key={candidate.id} className='grid gap-2 rounded-xl border border-border p-3'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <label className='flex min-h-11 items-center gap-2 font-semibold'>
+              <input type='checkbox' checked={checked} disabled={busy || (!checked && count >= max)}
+                onChange={() => setSelection(checked ? selectedIds.filter(id => id !== candidate.id) : [...selectedIds, candidate.id])} />
+              {candidate.title || candidate.topic || 'Clip candidate'}
+            </label>
+            <Button type='button' variant='outline' onClick={() => previewAt(candidate.startTime)}>
+              Preview {clipDuration(candidate.startTime)}–{clipDuration(candidate.endTime)}</Button>
+          </div>
+          {candidate.bestHook && <p className='text-sm font-medium'>{candidate.bestHook}</p>}
+          {candidate.reason && <p className='text-sm text-muted-foreground'>{candidate.reason}</p>}
+          <p className='text-xs text-muted-foreground'>
+            {candidate.independentReview === 'PASSED' ? 'Passed independent moment review'
+              : candidate.independentReview === 'LOCAL' ? 'Reviewed using local rules'
+                : candidate.independentReview === 'UNREVIEWED' ? 'Independent review could not confirm this moment'
+                  : 'No independent review for this moment'}
+          </p>
+          <details className='text-sm text-muted-foreground'>
+            <summary className='min-h-10 cursor-pointer py-2'>Transcript and editorial scores</summary>
+            <p className='mb-2'>Hook {Math.round(candidate.sourceHookScore || 0)} · Context {Math.round(candidate.standaloneScore || 0)} · Payoff {Math.round(candidate.payoffScore || 0)}</p>
+            <p>{candidate.transcriptText}</p>
+            {candidate.caption && <p className='mt-2 whitespace-pre-wrap'><strong>Suggested post caption</strong><br />{candidate.caption}</p>}
+          </details>
+          <Button type='button' variant='outline' className='w-fit'
+            onClick={() => void reviewCaptionWords(candidate.id)}>Check caption words</Button>
+          {captionReviewId === candidate.id && <div className='grid gap-2 text-sm text-muted-foreground'>
+            {loadingCaptionSource ? <p role='status'>Loading transcript confidence…</p>
+              : captionReviewError ? <p role='alert'>Could not load caption words. Try again.</p>
+              : captionSource ? <>
+                <p>{uncertainWords.length ? 'Check these words against the audio. You can correct captions in the editor after rendering.'
+                  : 'No words in this range were flagged for low confidence. Listen to confirm the captions.'}</p>
+                {uncertainWords.length > 0 && <ul className='flex flex-wrap gap-2'>
+                  {uncertainWords.map((word, index) => <li key={`${word.start}-${index}`}>
+                    <Button type='button' variant='outline' onClick={() => previewAt(Math.max(0, word.start - 0.5))}>
+                      {word.text} · {clipDuration(word.start)}
+                    </Button>
+                  </li>)}
+                </ul>}
+              </> : null}
+          </div>}
+        </article>;
+      })}
+    </section>}
     {flowLabel ? <div className={cn('grid gap-2.5 rounded-xl border bg-sunken px-4 py-3', flowLabel === 'Ready' ? 'border-success/20' : 'border-secondary/15')}>
       <p role='status' data-testid='entry-flow-status' className='flex items-center gap-2 text-sm font-semibold'>
         {flowLabel === 'Ready' ? <Sparkles className='text-success' size={16} aria-hidden />

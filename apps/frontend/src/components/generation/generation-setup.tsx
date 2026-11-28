@@ -30,7 +30,7 @@ const BRIEF_EXAMPLES = 'e.g. "find the funny moments", "keep the full conversati
   '"clean podcast look, captions lower, warm colour"';
 
 export function GenerationSetup({ videoId, catalog, savedStyles, choices, onChange, resolution, resolving,
-  disabled }: {
+  disabled, selectedMoments = false }: {
   videoId: string;
   catalog: CreativeCatalog | null;
   savedStyles: SavedStyle[];
@@ -39,6 +39,7 @@ export function GenerationSetup({ videoId, catalog, savedStyles, choices, onChan
   resolution: CreativeResolution | null;
   resolving: boolean;
   disabled: boolean;
+  selectedMoments?: boolean;
 }) {
   const [referenceUrl, setReferenceUrl] = useState('');
   const [referenceBusy, setReferenceBusy] = useState(false);
@@ -109,7 +110,7 @@ export function GenerationSetup({ videoId, catalog, savedStyles, choices, onChan
       </fieldset>
 
       <MobileDisclosure title='Advanced options' defaultOpen={advancedCount > 0}
-        summary={advancedCount ? `${advancedCount} set` : 'styles, description, reference'}>
+        summary={advancedCount ? `${advancedCount} set` : selectedMoments ? 'styles, reference' : 'styles, description, reference'}>
       <details className='group rounded-xl border border-border bg-surface p-4' open={Object.keys(choices.components).length > 0}>
         <summary className='cursor-pointer text-sm font-medium'>Mix individual styles
           <span className='ml-2 font-normal text-faint'>· overrides the look, one part at a time</span></summary>
@@ -144,7 +145,7 @@ export function GenerationSetup({ videoId, catalog, savedStyles, choices, onChan
         </div>
       </details>
 
-      <label className='grid gap-2'>
+      {!selectedMoments && <label className='grid gap-2'>
         <span className='text-sm font-medium'>Describe what you want <span className='font-normal text-faint'>· optional</span></span>
         <textarea data-testid='creative-brief' value={choices.brief} disabled={disabled} maxLength={1500} rows={3}
           onChange={(event) => onChange({ ...choices, brief: event.target.value })} placeholder={BRIEF_EXAMPLES}
@@ -155,7 +156,7 @@ export function GenerationSetup({ videoId, catalog, savedStyles, choices, onChan
               ...(intent.topics ?? []).map((topic) => `“${topic}”`)].join(', ')}
             {intent.strict ? ' (only matching moments)' : ''}.</span>
           : null}
-      </label>
+      </label>}
 
       <div className='grid gap-2'>
         <span className='text-sm font-medium'>Reference video <span className='font-normal text-faint'>· optional — we learn its editing style, never its content</span></span>

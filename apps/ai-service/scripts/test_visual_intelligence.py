@@ -16,6 +16,14 @@ from app.visual_analysis import (FrameEvidence, VisualConfig, VisualRuntime,
 
 
 class VisualIntelligenceTests(unittest.TestCase):
+    def test_disabled_yolo_does_not_import_model_loader(self):
+        with TemporaryDirectory() as directory:
+            runtime = VisualRuntime()
+            config = VisualConfig(model_dir=Path(directory), yolo_enabled=False)
+            with patch.dict('sys.modules', {'ultralytics': None}):
+                self.assertIsNone(runtime.load_yolo(config))
+            self.assertNotIn('yolo', runtime.failures)
+
     def test_fast_scan_and_shortlist_anchor_limits(self):
         config = VisualConfig(profile='FAST')
         chunks = [(index, index * 30.0, (index + 1) * 30.0) for index in range(29)]

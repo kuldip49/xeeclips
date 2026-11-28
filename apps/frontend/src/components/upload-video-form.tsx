@@ -58,7 +58,8 @@ function projectNameFor(source: EntrySource, file: File | null, url: string) {
  * project is created on submit and `onStarted` takes the user to it.
  */
 export function UploadVideoForm({ projectId, createProject, onStarted, initialSettings, initialSource,
-  initialNotice, onSettingsChange, showHeading = true, stickyCta = false, offline = false }: {
+  initialNotice, onSettingsChange, showHeading = true, stickyCta = false, offline = false, analysisOnly = false }: {
+  analysisOnly?: boolean;
   projectId?: string;
   /** Creates the project for the Create page; called once, reused if a retry is needed. */
   createProject?: (name: string) => Promise<string>;
@@ -78,7 +79,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
 }) {
   const router = useRouter();
   const { user } = useAuth();
-  const noCredits = user?.role !== 'ADMIN' && (user?.creditBalance ?? 0) <= 0;
+  const noCredits = !analysisOnly && user?.role !== 'ADMIN' && (user?.creditBalance ?? 0) <= 0;
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const createdProject = useRef<string | null>(projectId ?? null);
@@ -175,7 +176,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
     formData.set('processingType', 'EDITED_CLIPS');
     formData.set('aspectRatio', settings.aspectRatio);
     formData.set('targetPlatform', settings.platform);
-    formData.set('generationRequest', JSON.stringify(entryGenerationRequest(settings)));
+    if (!analysisOnly) formData.set('generationRequest', JSON.stringify(entryGenerationRequest(settings)));
     abortRef.current = new AbortController();
     await uploadVideo(target, formData, (completed, total) => {
       setUploadProgress(Math.round(completed * 100 / total));
@@ -196,7 +197,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
     const target = await targetProject();
     await importYouTubeVideo({ projectId: target, url: sourceUrl.trim(), aiMode: settings.aiMode,
       processingType: 'EDITED_CLIPS', aspectRatio: settings.aspectRatio, targetPlatform: settings.platform,
-      rightsConfirmed: true, generationRequest: entryGenerationRequest(settings) });
+      rightsConfirmed: true, generationRequest: analysisOnly ? undefined : entryGenerationRequest(settings) });
     setSourceUrl('');
     setRightsConfirmed(false);
     return true;
@@ -217,7 +218,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
       else router.refresh();
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') {
-        setNotice('Upload cancelled. Your file and choices are kept — tap Generate to try again.');
+        setNotice('Upload cancelled. Your file and choices are kept.');
         return;
       }
       const message = isServerUnavailable(cause) ? OFFLINE_MESSAGE
@@ -233,9 +234,9 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
   const uploading = busy && source === 'file';
   const busyLabel = source === 'youtube' ? 'Starting import...' : uploadProgress === 100 ? 'Finishing upload...'
     : uploadProgress == null ? 'Uploading video...' : `Uploading video... ${uploadProgress}%`;
-  const advancedSummary = `${TARGET_PLATFORM_LABELS[settings.platform]}, ${settings.aspectRatio}${settings.brief.trim() ? ', with a description' : ''}`;
+  const advancedSummary = `${TARGET_PLATFORM_LABELS[settings.platform]}, ${settings.aspectRatio}${!analysisOnly && settings.brief.trim() ? ', with a description' : ''}`;
 
-  return <form className='grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6' onSubmit={onSubmit} aria-label='Generate clips'>
+  return <form className='grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6' onSubmit={onSubmit} aria-label={analysisOnly ? 'Analyze video' : 'Generate clips'}>
     {showHeading ? <div><p className='eyebrow'>Create short clips</p><h2 className='mt-2 text-xl font-bold tracking-tight sm:text-2xl'>Generate clips</h2>
       <p className='mt-1.5 text-sm leading-6 text-muted-foreground'>Add a video, pick a template and how many clips you want. We handle the rest and show each clip as it is ready.</p></div> : null}
 
@@ -294,7 +295,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
       </div>}
     </section>
 
-    <fieldset className='grid gap-2.5' disabled={busy}>
+    {!analysisOnly && <fieldset className='grid gap-2.5' disabled={busy}>
       <legend className='mb-2 text-sm font-medium'>Style</legend>
       <div className='grid gap-2 sm:grid-cols-4 sm:gap-3'>
         {templates.map((option) => {
@@ -317,7 +318,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
           </label>;
         })}
       </div>
-    </fieldset>
+    </fieldset>}
 
     <fieldset className='grid gap-2.5' disabled={busy}>
       <legend className='mb-2 text-sm font-medium'>Mode</legend>
@@ -347,7 +348,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
       XeePro is temporarily unavailable. XeeFree is available.
     </p>}
 
-    <div className='grid gap-2'>
+    {!analysisOnly && <div className='grid gap-2'>
       <div className='flex items-center justify-between gap-4'>
         <span className='text-sm font-medium' id={`entry-count-${formKey}`}>Number of clips</span>
         <div className='flex items-center gap-1.5 rounded-2xl border border-border bg-sunken p-1' role='group' aria-labelledby={`entry-count-${formKey}`}>
@@ -359,7 +360,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
         </div>
       </div>
       <p className='text-xs leading-5 text-faint'><span className='font-medium text-muted-foreground'>1–{maxClips}{source === 'file' && fileDuration ? ' for this video' : ''}.</span> {CLIP_LIMIT_HINT} You get exactly the number you choose.</p>
-    </div>
+    </div>}
 
     <details className='group rounded-2xl border border-border bg-sunken'>
       <summary className='flex min-h-[48px] cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden'>
@@ -381,12 +382,12 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
             {(['9:16', '16:9', '4:5', '1:1'] as const).map((value) => <option key={value}>{value}</option>)}
           </select>
         </label>
-        <label className='grid gap-1.5 text-sm font-medium sm:col-span-3'>Describe what you want <span className='-mt-1 font-normal text-faint'>Optional</span>
+        {!analysisOnly && <label className='grid gap-1.5 text-sm font-medium sm:col-span-3'>Describe what you want <span className='-mt-1 font-normal text-faint'>Optional</span>
           <textarea data-testid='entry-brief' value={settings.brief} disabled={busy} maxLength={1500} rows={2}
             onChange={(event) => update({ brief: event.target.value })}
             placeholder='e.g. "find the funny moments"'
             className='field bg-surface p-3 text-sm font-normal' />
-        </label>
+        </label>}
       </div>
     </details>
 
@@ -411,7 +412,7 @@ export function UploadVideoForm({ projectId, createProject, onStarted, initialSe
       {noCredits && <p role='status' className='text-sm text-soft'>You've used your available generations.</p>}
       <Button disabled={busy || !ready || offline || noCredits} type='submit' className='h-14 w-full rounded-2xl text-base sm:h-12 sm:rounded-xl sm:text-sm'>
         {busy ? <><Loader2 className='animate-spin' size={18} aria-hidden />{busyLabel}</>
-          : <><Sparkles size={18} aria-hidden />Generate {settings.count} Clip{settings.count === 1 ? '' : 's'}</>}
+          : <><Sparkles size={18} aria-hidden />{analysisOnly ? 'Analyze video' : `Generate ${settings.count} Clip${settings.count === 1 ? '' : 's'}`}</>}
       </Button>
       {offline ? <p className='text-center text-xs text-warning-soft/80'>Generation is paused while the processing server is offline.</p>
         : !ready && !busy ? <p className='text-center text-xs text-faint'>{source === 'youtube' ? 'Paste a link and confirm your rights to continue.' : 'Choose a video to continue.'}</p> : null}

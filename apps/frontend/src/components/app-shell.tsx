@@ -4,7 +4,7 @@ import { ReviewRequestNotice } from "./review-request-notice";
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { History, ScanLine, Plus, Settings, Clapperboard } from 'lucide-react';
+import { History, ScanLine, Plus, Settings, Clapperboard, Scissors } from 'lucide-react';
 import { BrandMark } from '@/components/brand';
 import { MobileNav } from '@/components/mobile-nav';
 import { cn } from '@/lib/utils';
@@ -13,6 +13,7 @@ import { useAuth } from './auth-provider';
 const links = [
   { label: 'Create', href: '/', icon: Plus },
   { label: 'Quick Reframe', href: '/quick-reframe', icon: ScanLine },
+  { label: 'XeeStream', href: '/xeestream', icon: Scissors },
   { label: 'Clippers', href: '/clippers', icon: Clapperboard },
   { label: 'History', href: '/history', icon: History },
   { label: 'Settings', href: '/settings', icon: Settings }

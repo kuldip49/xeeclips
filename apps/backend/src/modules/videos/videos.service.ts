@@ -1,4 +1,5 @@
 import { assertNewProcessingMode, XEEPRO_BUSY_MESSAGE } from '../processing/generation-availability';
+import { assertClipKaroPolicy, assertClipKaroProjectPolicy } from '../processing/clipkaro-policy';
 import { campaignSemanticScores } from '../campaigns/campaign-understanding.service';
 import { UsageService } from '../auth/usage.service';
 import { ModuleRef } from '@nestjs/core';
@@ -403,6 +404,7 @@ export class VideosService implements OnApplicationBootstrap, OnModuleDestroy {
     const retryMode = toFree ? AiProcessingMode.FALLBACK_ONLY
       : normalizeAiProcessingMode((job as typeof job & { aiMode?: unknown }).aiMode);
     assertNewProcessingMode(retryMode);
+    await assertClipKaroProjectPolicy(this.prisma, video.projectId, retryMode);
     const forceReprocess = process.env.FORCE_REPROCESS?.toLowerCase() === 'true';
     if (job.status === 'COMPLETED' && !forceReprocess) {
       throw new ConflictException('Video is already completed');
@@ -787,12 +789,13 @@ export class VideosService implements OnApplicationBootstrap, OnModuleDestroy {
       ? parseOutputAspectRatio(requestedAspectRatio) : null;
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
-      select: { id: true }
+      select: { id: true, workflow: true, user: { select: { aiProcessingConsentAt: true } } }
     });
 
     if (!project) {
       throw new NotFoundException("Project not found");
     }
+    assertClipKaroPolicy(project, aiMode, !!autoGeneration);
 
     // Reject over-limit sources before storing them or spending any analysis on them.
     const onDisk = typeof file.path === 'string' && file.path.length > 0;
