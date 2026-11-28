@@ -15,8 +15,10 @@ import { isServerUnavailable } from '@/lib/use-backend-status';
 import { QuickReframeHistory } from '@/components/quick-reframe/history';
 import { AdminVideoInventory } from '@/components/admin-video-library';
 import { useAuth } from '@/components/auth-provider';
+import { reframeRequest, type ReframeSession } from '@/lib/quick-reframe-api';
 
-let cachedHistory: HistoryClip[] | null = null;
+type HistoryVideo = { kind: 'clip' | 'reframe'; id: string };
+const videoKey = ({ kind, id }: HistoryVideo) => `${kind}:${id}`;
 
 function groupFor(date: string) {
   const created = new Date(date);
@@ -26,7 +28,11 @@ function groupFor(date: string) {
   return created >= start ? 'Today' : created >= yesterday ? 'Yesterday' : 'Earlier';
 }
 
-function HistoryCard({ clip, onDelete }: { clip: HistoryClip; onDelete?: (clip: HistoryClip) => void }) {
+function HistoryCard({ clip, onDelete, selection }: {
+  clip: HistoryClip;
+  onDelete?: () => void;
+  selection?: { checked: boolean; toggle: () => void };
+}) {
   const router = useRouter();
   const [opening, setOpening] = useState<'edit' | 'ai' | null>(null);
   const [error, setError] = useState('');
@@ -44,6 +50,10 @@ function HistoryCard({ clip, onDelete }: { clip: HistoryClip; onDelete?: (clip: 
       className='mx-auto aspect-[9/16] max-h-[360px] w-full max-w-[202px] rounded-xl bg-black object-contain sm:max-h-[320px]' />
       : <div role='status' className='mx-auto grid aspect-[9/16] max-h-[360px] w-full max-w-[202px] place-items-center rounded-xl bg-black p-4 text-center text-sm text-muted-foreground'>{clip.status}</div>}
     <div className='flex min-w-0 flex-col gap-3'>
+      {selection && <label className='flex items-center gap-2 text-sm'>
+        <input type='checkbox' checked={selection.checked} onChange={selection.toggle} aria-label={`Select ${clip.title}`} />
+        Select video
+      </label>}
       <div>
         <h3 className='line-clamp-2 text-base font-semibold leading-snug'>{clip.title}</h3>
         <p className='mt-1 truncate text-xs text-muted-foreground'>{clip.sourceLabel}</p>
@@ -68,7 +78,7 @@ function HistoryCard({ clip, onDelete }: { clip: HistoryClip; onDelete?: (clip: 
           {opening === 'ai' ? <Loader2 size={15} className='animate-spin' /> : <Bot size={15} />}Ask AI</button>
         {onDelete ? <>
           <a href={playback ? `${playback}${playback.includes('?') ? '&' : '?'}download=1` : '#'} download aria-disabled={!clip.exportable} className={`btn-primary inline-flex h-11 items-center justify-center gap-1.5 rounded-xl sm:h-10 px-3 text-sm ${!clip.exportable ? 'pointer-events-none opacity-50' : ''}`}><Download size={15} />Export</a>
-          <button type='button' onClick={() => onDelete(clip)} className='inline-flex h-11 items-center justify-center gap-1.5 rounded-xl sm:h-10 border border-danger/25 px-3 text-sm font-medium text-danger transition-colors hover:bg-danger/10'><Trash2 size={15} />Delete</button>
+          <button type='button' onClick={onDelete} className='inline-flex h-11 items-center justify-center gap-1.5 rounded-xl sm:h-10 border border-danger/25 px-3 text-sm font-medium text-danger transition-colors hover:bg-danger/10'><Trash2 size={15} />Delete</button>
         </> : null}
       </div>
       {clip.exportable && <CheckWithAi clipId={clip.id} />}
@@ -79,16 +89,22 @@ function HistoryCard({ clip, onDelete }: { clip: HistoryClip; onDelete?: (clip: 
 
 export function HistoryView({ mode = 'history' }: { mode?: 'history' | 'edit' }) {
   const { user } = useAuth();
-  const [clips, setClips] = useState<HistoryClip[]>(cachedHistory ?? []);
-  const [loading, setLoading] = useState(!cachedHistory);
+  const [clips, setClips] = useState<HistoryClip[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
-  const [selected, setSelected] = useState<HistoryClip | null>(null);
+  const [reframes, setReframes] = useState<ReframeSession[]>([]);
+  const [reframesLoading, setReframesLoading] = useState(mode === 'history');
+  const [reframeError, setReframeError] = useState('');
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [pending, setPending] = useState<{ videos: HistoryVideo[]; all: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteResult, setDeleteResult] = useState<{ deleted: number; failed: number } | null>(null);
   const refresh = useCallback(async () => {
+    setLoading(true);
     try {
       const items = await listHistory();
-      cachedHistory = items;
       setClips(items);
       setError('');
       setOffline(false);
@@ -98,16 +114,61 @@ export function HistoryView({ mode = 'history' }: { mode?: 'history' | 'edit' })
       setError(unavailable ? '' : 'History could not be loaded. Try again.');
     } finally { setLoading(false); }
   }, []);
-  useEffect(() => { void refresh(); }, [refresh]);
-  const remove = async () => {
-    if (!selected) return;
-    setDeleting(true); setError('');
+  const refreshReframes = useCallback(async () => {
+    setReframesLoading(true);
     try {
-      await deleteHistoryClip(selected.id);
-      setClips((current) => { const next = current.filter((item) => item.id !== selected.id); cachedHistory = next; return next; });
-      setSelected(null);
-    } catch { setError('This clip could not be deleted. Try again.'); }
-    finally { setDeleting(false); }
+      setReframes(await reframeRequest<ReframeSession[]>('/history'));
+      setReframeError('');
+    } catch {
+      setReframeError('Quick Reframe history could not be loaded.');
+    } finally {
+      setReframesLoading(false);
+    }
+  }, []);
+  const refreshAll = () => { void refresh(); void refreshReframes(); };
+  useEffect(() => {
+    void refresh();
+    if (mode === 'history') void refreshReframes();
+  }, [mode, refresh, refreshReframes]);
+
+  const videos: HistoryVideo[] = [
+    ...clips.map(({ id }) => ({ kind: 'clip' as const, id })),
+    ...reframes.map(({ id }) => ({ kind: 'reframe' as const, id }))
+  ];
+  const selection = videos.filter(video => selected.has(videoKey(video)));
+  const toggleSelection = (video: HistoryVideo) => {
+    const key = videoKey(video);
+    setSelected(current => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+  const confirmOne = (video: HistoryVideo) => setPending({ videos: [video], all: false });
+  const remove = async () => {
+    if (!pending || deleting) return;
+    setDeleting(true);
+    setDeleteResult(null);
+    const removed = new Set<string>();
+    try {
+      for (const video of pending.videos) {
+        try {
+          if (video.kind === 'clip') await deleteHistoryClip(video.id);
+          else await reframeRequest(`/${encodeURIComponent(video.id)}`, 'DELETE');
+          removed.add(videoKey(video));
+        } catch {
+          // Keep unsuccessful entries available for another attempt.
+        }
+      }
+      setClips(current => current.filter(({ id }) => !removed.has(videoKey({ kind: 'clip', id }))));
+      setReframes(current => current.filter(({ id }) => !removed.has(videoKey({ kind: 'reframe', id }))));
+      setSelected(current => new Set([...current].filter(key => !removed.has(key))));
+      setDeleteResult({ deleted: removed.size, failed: pending.videos.length - removed.size });
+      setPending(null);
+    } finally {
+      setDeleting(false);
+    }
   };
   const groups = ['Today', 'Yesterday', 'Earlier'] as const;
   const visibleClips = mode === 'edit' ? clips.filter((clip) => clip.editable) : clips;
@@ -115,20 +176,55 @@ export function HistoryView({ mode = 'history' }: { mode?: 'history' | 'edit' })
     <header><p className='eyebrow'>Your clips</p><h1 className='mt-2 text-3xl font-bold tracking-tight sm:text-4xl'>{mode === 'edit' ? 'Edit clips' : 'History'}</h1>
       <p className='mt-2 text-sm text-muted-foreground'>{mode === 'edit' ? 'Choose a clip to edit or open it in Ask AI.' : 'Every clip you create, newest first.'}</p></header>
     {mode === 'history' && user?.role === 'ADMIN'
-      ? <AdminVideoInventory inHistory key={user.id} onDeleted={() => void refresh()} /> : null}
+      ? <AdminVideoInventory inHistory key={user.id} onDeleted={refreshAll} /> : null}
+    {mode === 'history' && videos.length > 0 && <section aria-label='Your History video actions' className='grid gap-3 rounded-xl border border-border p-3'>
+      <h2 className='text-sm font-semibold'>Your History videos</h2>
+      <div className='flex flex-wrap items-center gap-3 text-sm'>
+        <button type='button' disabled={deleting} onClick={() => { setSelecting(!selecting); setSelected(new Set()); }} className='min-h-11 rounded-xl border border-border px-4 hover:bg-tint'>
+          {selecting ? 'Cancel selection' : 'Select videos'}
+        </button>
+        {selecting && <>
+          <button type='button' disabled={deleting} className='min-h-11 px-2 underline' onClick={() => setSelected(
+            selection.length === videos.length ? new Set() : new Set(videos.map(videoKey))
+          )}>{selection.length === videos.length ? 'Clear selection' : 'Select all'}</button>
+          <button type='button' disabled={!selection.length || deleting} className='min-h-11 px-2 text-danger disabled:opacity-50' onClick={() => setPending({ videos: selection, all: false })}>
+            Delete selected ({selection.length})
+          </button>
+        </>}
+        <button type='button' disabled={deleting || loading || reframesLoading || !!error || offline || !!reframeError}
+          className='min-h-11 px-2 text-danger disabled:opacity-50' onClick={() => setPending({ videos, all: true })}>Delete all my History videos</button>
+      </div>
+    </section>}
+    {deleteResult && <p role='status' className='text-sm text-soft'>
+      {deleteResult.deleted} {deleteResult.deleted === 1 ? 'video' : 'videos'} deleted.
+      {deleteResult.failed > 0 && ` ${deleteResult.failed} could not be deleted. Try again.`}
+    </p>}
     {offline ? <OfflineNotice onRetry={refresh} detail='Your clips are safe. They appear here again when it is back.' /> : null}
     {error ? <p role='alert' className='rounded-xl border border-warning/20 bg-warning/10 p-3 text-sm text-warning-soft'>{error} <button className='ml-2 underline' onClick={() => void refresh()}>Retry</button></p> : null}
     {loading ? <p role='status' className='flex items-center gap-2 text-sm text-muted-foreground'><Loader2 size={17} className='animate-spin text-secondary' />Loading clips…</p>
       : visibleClips.length ? groups.map((group) => {
         const items = visibleClips.filter((clip) => groupFor(clip.createdAt) === group);
         return items.length ? <section key={group} className='grid gap-3'><h2 className='text-sm font-semibold text-soft'>{group}</h2>
-          <div className='grid gap-4 lg:grid-cols-2'>{items.map((clip) => <HistoryCard key={clip.id} clip={clip} onDelete={mode === 'history' ? setSelected : undefined} />)}</div></section> : null;
+          <div className='grid gap-4 lg:grid-cols-2'>{items.map((clip) => {
+            const video = { kind: 'clip' as const, id: clip.id };
+            return <HistoryCard key={clip.id} clip={clip}
+              onDelete={mode === 'history' ? () => confirmOne(video) : undefined}
+              selection={mode === 'history' && selecting ? { checked: selected.has(videoKey(video)), toggle: () => toggleSelection(video) } : undefined} />;
+          })}</div></section> : null;
       }) : !error && !offline ? <div className='empty-state'><h2 className='text-lg font-semibold'>{mode === 'edit' ? 'No clips to edit yet.' : 'No clips yet.'}</h2>
         <p className='mt-2 text-sm text-muted-foreground'>{mode === 'edit' ? 'Create clips first, then return here to edit them.' : 'Create your first clips and they\'ll appear here.'}</p>
         <Link href='/' className='btn-primary mt-5 inline-flex min-h-[44px] items-center rounded-xl px-5 text-sm'>Create clips</Link></div> : null}
-    {mode==='history'&&<QuickReframeHistory />}
-    <ConfirmDialog open={!!selected} title='Delete this clip?' busy={deleting}
-      description='This removes the clip from your history and cannot be undone.'
-      confirmLabel='Delete' busyLabel='Deleting…' onConfirm={() => void remove()} onCancel={() => setSelected(null)} />
+    {mode === 'history' && <QuickReframeHistory items={reframes} loading={reframesLoading} error={reframeError}
+      onRetry={() => void refreshReframes()} onDelete={id => confirmOne({ kind: 'reframe', id })}
+      selection={selecting ? {
+        checked: id => selected.has(videoKey({ kind: 'reframe', id })),
+        toggle: id => toggleSelection({ kind: 'reframe', id })
+      } : undefined} />}
+    <ConfirmDialog open={!!pending} title={pending?.all ? 'Delete all your History videos?' :
+      `Delete ${pending?.videos.length ?? 0} ${pending?.videos.length === 1 ? 'video' : 'videos'}?`} busy={deleting}
+      description={`This permanently deletes the selected History videos and their associated saved edits.${
+        pending?.videos.some(video => video.kind === 'reframe') ? ' For Quick Reframe, this also removes the uploaded original, previews and exports.' : ''
+      }`}
+      confirmLabel='Delete' busyLabel='Deleting…' onConfirm={() => void remove()} onCancel={() => setPending(null)} />
   </div>;
 }
