@@ -29,11 +29,11 @@ Use an authorized spoken MP4. The isolated backend binds to `127.0.0.1:4259` and
 ```powershell
 npm --workspace packages/shared run build
 npm --workspace apps/backend run build
-node apps/backend/scripts/prepare-clipkaro-qa.cjs
-docker compose --project-name clipkaro-isolated-qa --file infra/docker/clipkaro-qa.yml up -d --pull never --no-build
-docker compose --project-name clipkaro-isolated-qa --file infra/docker/clipkaro-qa.yml logs backend
-node apps/backend/scripts/verify-clipkaro-qa.cjs 'C:/path/to/authorized-source.mp4'
-docker compose --project-name clipkaro-isolated-qa --file infra/docker/clipkaro-qa.yml stop
+node apps/backend/scripts/prepare-xeestream-qa.cjs
+docker compose --project-name clipkaro-isolated-qa --file infra/docker/xeestream-qa.yml up -d --pull never --no-build
+docker compose --project-name clipkaro-isolated-qa --file infra/docker/xeestream-qa.yml logs backend
+node apps/backend/scripts/verify-xeestream-qa.cjs 'C:/path/to/authorized-source.mp4'
+docker compose --project-name clipkaro-isolated-qa --file infra/docker/xeestream-qa.yml stop
 ```
 
 Check the Prisma migration result in the isolated backend logs before running the verifier. A completed run writes the decoded export and report under `.cache/clipkaro-qa`. Keep the project's disposable volumes for diagnosis if a check fails.
@@ -56,7 +56,7 @@ Check the Prisma migration result in the isolated backend logs before running th
 - Created the separate `XeeStream-QA` WSL distribution and its rootless Docker engine. Docker Desktop and production services were not restarted, reconfigured, or used.
 - Built the backend, CPU AI service and checksum-pinned MinIO image in that engine. PostgreSQL, Redis, MinIO and the AI service ran under the dedicated `clipkaro-isolated-qa` Compose project; the database is `clipkaro_isolated_qa`.
 - Applied all 41 Prisma migrations. Both `20261127000000_clipkaro_workflow` and `20261128000000_xeestream_profiles` are recorded as successfully applied in the isolated database.
-- Ran `apps/backend/scripts/verify-clipkaro-qa.cjs` twice against the authorized local `advice.mp4` (24.125 seconds, H.264/AAC). The second run passed after the AI model flag fix: signup, XeeFree project creation with Standard selected, private upload, byte range, cross-account denial, local Whisper timed words, saved candidate, one credit settlement with idempotent replay, canonical editor, export/download, ownership denial and History.
+- Ran `apps/backend/scripts/verify-xeestream-qa.cjs` twice against the authorized local `advice.mp4` (24.125 seconds, H.264/AAC). The second run passed after the AI model flag fix: signup, XeeFree project creation with Standard selected, private upload, byte range, cross-account denial, local Whisper timed words, saved candidate, one credit settlement with idempotent replay, canonical editor, export/download, ownership denial and History.
 - The exported MP4 is 19.88 seconds, 1080×1920, contains audio and video, decodes fully with FFmpeg, and is present at `.cache/clipkaro-qa/export.mp4`. The report is `.cache/clipkaro-qa/report.json`.
 - QA revealed that `VISUAL_YOLO_ENABLED=false` was not honored by the AI model loader. Added a guard and cache-key setting in `apps/ai-service/app/visual_analysis.py`; the 9-test visual-intelligence suite passes. The live rerun reports `yoloMs=0` and no model download attempt. Face-model files are absent from the local model directory, so visual analysis correctly reports partial results and does not provide face-aware evidence in this run.
 - The current workflow image and generated assets are local to the QA engine. XeePro and OpenAI are disabled. No external media, paid model, production database, production storage, or production Docker service was used by the successful run.
@@ -67,13 +67,13 @@ Provide an authorized English MP4 and an isolated Docker engine. Set the model p
 
 ```powershell
 $env:XEESTREAM_QA_MODEL_DIR = (Resolve-Path 'models').Path
-node apps/backend/scripts/prepare-clipkaro-qa.cjs
+node apps/backend/scripts/prepare-xeestream-qa.cjs
 docker build --file infra/docker/xeestream-qa-minio.Dockerfile --tag xeestream-qa-minio:2025-09-07 infra/docker
 docker build --tag ai-content-platform-ai-service:latest apps/ai-service
-docker compose --project-name clipkaro-isolated-qa --file infra/docker/clipkaro-qa.yml up -d --pull never --no-build
-docker compose --project-name clipkaro-isolated-qa --file infra/docker/clipkaro-qa.yml logs backend ai-service
-node apps/backend/scripts/verify-clipkaro-qa.cjs 'C:/path/to/authorized-source.mp4'
-docker compose --project-name clipkaro-isolated-qa --file infra/docker/clipkaro-qa.yml stop
+docker compose --project-name clipkaro-isolated-qa --file infra/docker/xeestream-qa.yml up -d --pull never --no-build
+docker compose --project-name clipkaro-isolated-qa --file infra/docker/xeestream-qa.yml logs backend ai-service
+node apps/backend/scripts/verify-xeestream-qa.cjs 'C:/path/to/authorized-source.mp4'
+docker compose --project-name clipkaro-isolated-qa --file infra/docker/xeestream-qa.yml stop
 ```
 
 The backend binds only to `127.0.0.1:4259`. Keep the project name fixed so QA data stays in its own volumes and network. The generated export and report are local review artifacts, not committed media.

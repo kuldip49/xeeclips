@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { AppShell } from '@/components/app-shell';
-import { XeeStreamWorkspace } from '@/components/clipkaro-workspace';
+import { XeeStreamWorkspace } from '@/components/xeestream-workspace';
 
 export const metadata = { title: 'XeeStream' };
 

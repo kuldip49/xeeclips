@@ -1,5 +1,5 @@
 import { generationCapabilities, assertNewProcessingMode } from '../processing/generation-availability';
-import { assertClipKaroPolicy, assertClipKaroProjectPolicy } from '../processing/clipkaro-policy';
+import { assertClipKaroPolicy, assertClipKaroProjectPolicy } from '../processing/xeestream-policy';
 import { ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy,
   OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';

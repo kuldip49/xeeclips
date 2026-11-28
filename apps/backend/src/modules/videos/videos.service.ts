@@ -1,5 +1,5 @@
 import { assertNewProcessingMode, XEEPRO_BUSY_MESSAGE } from '../processing/generation-availability';
-import { assertClipKaroPolicy, assertClipKaroProjectPolicy } from '../processing/clipkaro-policy';
+import { assertClipKaroPolicy, assertClipKaroProjectPolicy } from '../processing/xeestream-policy';
 import { campaignSemanticScores } from '../campaigns/campaign-understanding.service';
 import { UsageService } from '../auth/usage.service';
 import { ModuleRef } from '@nestjs/core';

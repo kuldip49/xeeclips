@@ -24,4 +24,4 @@ Editorial moment discovery uses the existing XeeClip intelligence pipeline. The 
 
 Candidate review can show low confidence ASR words on demand with links into the source audio and video. Caption corrections use the canonical editor after rendering. The review does not rewrite uncertain transcript words automatically.
 
-Deep review, joined-range candidates, diarization, automatic Hinglish repair or Romanization, gameplay-specific layouts, and live ingest remain open. The existing editor exposes its caption, audio, framing, overlay and rendering functions. See [feature matrix](CLIPKARO_FEATURE_MATRIX.md) and [progress](CLIPKARO_PROGRESS.md).
+Deep review, joined-range candidates, diarization, automatic Hinglish repair or Romanization, gameplay-specific layouts, and live ingest remain open. The existing editor exposes its caption, audio, framing, overlay and rendering functions. See [feature matrix](XEESTREAM_FEATURE_MATRIX.md) and [progress](XEESTREAM_PROGRESS.md).

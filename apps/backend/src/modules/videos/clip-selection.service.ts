@@ -2,7 +2,7 @@ import { checkpointOperation } from '../auth/operation-checkpoint';
 import { assertNewProcessingMode, assertProviderNotBusy, isXeeProBusyError, runInProviderBusyScope, XEEPRO_BUSY,
   XEEPRO_BUSY_MESSAGE, XeeProBusyError } from '../processing/generation-availability';
 import { isXeeFree } from '../processing/execution-policy';
-import { assertClipKaroProjectPolicy, ClipKaroConsentError, CLIPKARO_CONSENT_CODE, CLIPKARO_CONSENT_MESSAGE } from '../processing/clipkaro-policy';
+import { assertClipKaroProjectPolicy, ClipKaroConsentError, CLIPKARO_CONSENT_CODE, CLIPKARO_CONSENT_MESSAGE } from '../processing/xeestream-policy';
 import type { CampaignGenerationContext } from '@ai-content-platform/shared';
 import { rankCampaignCandidates } from '../campaigns/campaign-rules';
 import { diversifyOrder } from '../free/free-moments';

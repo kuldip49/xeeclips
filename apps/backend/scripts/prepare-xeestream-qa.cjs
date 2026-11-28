@@ -4,7 +4,7 @@ const { execFileSync } = require('node:child_process');
 
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length === 1 && args[0] !== '--context-only')) {
-  throw new Error('Usage: node prepare-clipkaro-qa.cjs [--context-only]');
+  throw new Error('Usage: node prepare-xeestream-qa.cjs [--context-only]');
 }
 
 const root = path.resolve(__dirname, '../../..');

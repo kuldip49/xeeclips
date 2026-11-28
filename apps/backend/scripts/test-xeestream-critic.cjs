@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
-const { reviewClipKaroCandidates } = require('../dist/modules/processing/clipkaro-critic');
+const { reviewClipKaroCandidates } = require('../dist/modules/processing/xeestream-critic');
 const { ProjectsService } = require('../dist/modules/projects/projects.service');
-const { assertClipKaroProjectPolicy } = require('../dist/modules/processing/clipkaro-policy');
+const { assertClipKaroProjectPolicy } = require('../dist/modules/processing/xeestream-policy');
 
 const candidates = [
   { rangeKey: 'pass', transcriptText: 'The team completed the work ahead of schedule.', title: 'PRIVATE_TITLE' },

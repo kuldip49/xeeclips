@@ -7,7 +7,7 @@ import { fallbackContent, hashtagsGroundedInClip, normalizedHookSimilarity,
 import { LlmProviderError, StrictJsonSchema } from './llm-provider.service';
 import { LlmRouteMetadata, LlmRouterService } from './llm-router.service';
 import { countPerformance } from './performance-telemetry';
-import { reviewClipKaroCandidates } from './clipkaro-critic';
+import { reviewClipKaroCandidates } from './xeestream-critic';
 
 const COMPONENTS = ['hooks', 'caption', 'title', 'hashtags', 'synopsis'] as const;
 export const MAX_COMPONENT_REPAIR_CYCLES = 1;

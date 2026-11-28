@@ -57,7 +57,7 @@ import {
 import { applyDeterministicEvidence, ClipIntelligenceService, MultimodalObservation, VisualSignal } from
   './clip-intelligence.service';
 import { ClipCriticService } from './clip-critic.service';
-import { assertClipKaroProjectPolicy, ClipKaroConsentError, CLIPKARO_CONSENT_CODE, CLIPKARO_CONSENT_MESSAGE } from './clipkaro-policy';
+import { assertClipKaroProjectPolicy, ClipKaroConsentError, CLIPKARO_CONSENT_CODE, CLIPKARO_CONSENT_MESSAGE } from './xeestream-policy';
 import { normalizeAiProcessingMode } from './ai-processing-mode';
 import { parseProcessingType, parseOutputAspectRatio } from './processing-type';
 import { optimizeClipBoundaries, TranscriptWord } from './clip-boundary-optimizer';

@@ -77,7 +77,7 @@ async function upload(projectId, cookie, filename) {
 
 async function main() {
   const media = process.argv[2];
-  assert.ok(media && process.argv.length === 3, 'Usage: node apps/backend/scripts/verify-clipkaro-qa.cjs <authorized.mp4>');
+  assert.ok(media && process.argv.length === 3, 'Usage: node apps/backend/scripts/verify-xeestream-qa.cjs <authorized.mp4>');
   await call('/health');
   const tier = await read('/videos/import-capabilities');
   assert.equal(tier.xeePro, false, 'QA stack has the cloud provider disabled');

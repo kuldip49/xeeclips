@@ -28,7 +28,7 @@ const { ClipInfrastructureError } = require('../dist/modules/videos/clip-export.
 const { MediaProcessingError, isRetryableErrorCode } = require('../dist/modules/processing/media-probe');
 const { forceLandscapeEditorialFrame } = require('../dist/modules/videos/clip-export.service');
 const { fallbackEditPlan } = require('../dist/modules/editing/edit-plan');
-const { assertClipKaroPolicy } = require('../dist/modules/processing/clipkaro-policy');
+const { assertClipKaroPolicy } = require('../dist/modules/processing/xeestream-policy');
 
 const minutes = (value) => value * 60;
 
