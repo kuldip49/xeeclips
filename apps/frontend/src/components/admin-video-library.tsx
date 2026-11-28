@@ -100,7 +100,7 @@ export function AdminVideoInventory({ inHistory = false, onDeleted }: {
         <div className='rounded-2xl border border-border bg-surface p-4'><HardDrive size={18} className='text-primary-soft'/><p className='mt-3 text-xs text-muted-foreground'>Video storage</p><p className='mt-1 font-display text-2xl font-bold'>{formatBytes(inventory.summary.sizeBytes)}</p></div>
         <div className='rounded-2xl border border-border bg-surface p-4'><Video size={18} className='text-secondary-soft'/><p className='mt-3 text-xs text-muted-foreground'>Stored videos</p><p className='mt-1 font-display text-2xl font-bold'>{inventory.summary.count}</p></div>
         <div className='rounded-2xl border border-border bg-surface p-4'><CheckSquare size={18} className='text-accent-soft'/><p className='mt-3 text-xs text-muted-foreground'>Selected</p><p className='mt-1 font-display text-2xl font-bold'>{selected.size}</p><p className='text-xs text-muted-foreground'>{formatBytes(selectedBytes)}</p></div>
-        <div className='rounded-2xl border border-border bg-surface p-4'><p className='text-xs text-muted-foreground'>Safety boundary</p><p className='mt-2 text-sm font-medium'>Video media only</p><p className='mt-1 text-xs leading-5 text-muted-foreground'>Documents, images, audio, application files and code are excluded.</p></div>
+        <div className='rounded-2xl border border-border bg-surface p-4'><p className='text-xs text-muted-foreground'>Cleanup scope</p><p className='mt-2 text-sm font-medium'>Live video storage</p><p className='mt-1 text-xs leading-5 text-muted-foreground'>Includes stored versions and video-generated previews. Independent files and backups are kept.</p></div>
       </div>
 
       <div className='mt-5 flex flex-wrap gap-2'>{[{ kind: ALL, label: 'All videos', count: inventory.summary.count,
@@ -130,10 +130,10 @@ export function AdminVideoInventory({ inHistory = false, onDeleted }: {
       {!visible.length && !loading ? <div className='mt-8 rounded-2xl border border-border bg-surface p-8 text-center'><p className='font-semibold'>No videos match this view.</p><p className='mt-2 text-sm text-muted-foreground'>Try another category or clear the search.</p></div> : null}
     </> : null}
     <ConfirmDialog open={confirm === 'selected'} title={`Delete ${selected.size} selected video${selected.size === 1 ? '' : 's'}?`} busy={busy}
-      description={`This permanently removes ${formatBytes(selectedBytes)} of selected video media and related database records. Other file types are not touched.`}
+      description={`This permanently removes ${formatBytes(selectedBytes)} of selected video media from the website and its live storage, including saved versions and associated previews or extracted audio. Backups and independent files are kept.`}
       confirmLabel='Delete selected' busyLabel='Deleting…' onConfirm={() => void remove()} onCancel={() => setConfirm(null)}/>
     <ConfirmDialog open={confirm === 'all'} title='Delete every stored video?' busy={busy}
-      description={`This permanently removes all ${inventory?.summary.count ?? 0} tracked videos (${formatBytes(inventory?.summary.sizeBytes ?? 0)}), including source uploads, generated clips, editor videos and video references. Documents, images, audio and application files are not touched.`}
+      description={`This attempts to permanently remove all ${inventory?.summary.count ?? 0} tracked videos (${formatBytes(inventory?.summary.sizeBytes ?? 0)}) from the website and its live storage. Backups and independent files are kept.`}
       confirmLabel='Delete all videos' busyLabel='Deleting all…' onConfirm={() => void remove()} onCancel={() => setConfirm(null)}/>
   </section>;
 }

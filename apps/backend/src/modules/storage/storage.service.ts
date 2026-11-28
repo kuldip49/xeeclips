@@ -77,6 +77,29 @@ export class StorageService {
     await this.client.removeObject(bucket, objectKey);
   }
 
+  /** Admin cleanup must remove the stored bytes, including older versions and any delete markers. */
+  async purgeObject(bucket: string, objectKey: string) {
+    const versions = async () => {
+      const matches: Array<{ versionId?: string; isDeleteMarker?: boolean }> = [];
+      for await (const entry of this.client.listObjects(bucket, objectKey, true, { IncludeVersion: true })) {
+        // MinIO uses prefix matching. Never remove another key with the same prefix.
+        if (entry.name === objectKey) {
+          // The SDK returns these fields for IncludeVersion but omits them from ObjectInfo.
+          matches.push(entry as { name: string; versionId?: string; isDeleteMarker?: boolean });
+        }
+      }
+      return matches;
+    };
+
+    const entries = await versions();
+    // Keep any delete marker in place while removing the older visible data.
+    entries.sort((a, b) => Number(!!a.isDeleteMarker) - Number(!!b.isDeleteMarker));
+    for (const entry of entries) {
+      await this.client.removeObject(bucket, objectKey, entry.versionId ? { versionId: entry.versionId } : undefined);
+    }
+    if ((await versions()).length) throw new Error('Stored object versions remain after cleanup.');
+  }
+
   statObject(bucket: string, objectKey: string) {
     return this.client.statObject(bucket, objectKey);
   }

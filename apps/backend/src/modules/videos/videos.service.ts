@@ -436,7 +436,7 @@ export class VideosService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.prisma.processingJob.findUniqueOrThrow({ where: { id: job.id } });
   }
 
-  async delete(videoId: string, options?: { videoOnly: true }) {
+  async delete(videoId: string, options?: { adminPurge: true }) {
     const video = await this.prisma.video.findUnique({
       where: { id: videoId },
       include: {
@@ -448,7 +448,7 @@ export class VideosService implements OnApplicationBootstrap, OnModuleDestroy {
     });
     if (!video) throw new NotFoundException('Video not found');
 
-    if (options?.videoOnly) {
+    if (options?.adminPurge) {
       if (video._count.campaignSources)
         throw new ConflictException('This source is still linked to a campaign.');
       if (video.generatedClips.length || video.referenceAssets.length)
@@ -464,9 +464,17 @@ export class VideosService implements OnApplicationBootstrap, OnModuleDestroy {
       }
     }
 
-    if (options?.videoOnly) {
-      await this.storage.removeObject(video.bucket, video.objectKey);
-      await this.prisma.video.delete({ where: { id: videoId } });
+    if (options?.adminPurge) {
+      if (video.audioBucket && video.audioObjectKey)
+        await this.storage.purgeObject(video.audioBucket, video.audioObjectKey);
+      await this.storage.purgeObject(video.bucket, `previews/${video.id}/poster.jpg`);
+      await this.storage.purgeObject(video.bucket, video.objectKey);
+      await this.prisma.$transaction(async (tx) => {
+        // These editor rows are aliases of the same physical video, not independently stored files.
+        await tx.editAsset.deleteMany({ where: { storageOwnership: 'SHARED', bucket: video.bucket,
+          storageObjectKey: video.objectKey } });
+        await tx.video.delete({ where: { id: videoId } });
+      });
       return { id: videoId, deleted: true };
     }
     await this.prisma.video.delete({ where: { id: videoId } });
@@ -657,7 +665,7 @@ export class VideosService implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
-  async deleteGeneratedClip(clipId: string, options?: { videoOnly: true }) {
+  async deleteGeneratedClip(clipId: string, options?: { adminPurge: true }) {
     const clip = await this.prisma.generatedClip.findUnique({
       where: { id: clipId },
       include: { candidate: true, editProject: { include: { assets: true } } }
@@ -672,8 +680,9 @@ export class VideosService implements OnApplicationBootstrap, OnModuleDestroy {
     if (style && ['STYLE_APPLYING', 'STYLE_READY', 'STYLING', 'RENDERING'].includes(style.status)) {
       throw new ConflictException('This clip is still being created. Try again when it is ready.');
     }
-    if (options?.videoOnly) {
-      await this.storage.removeObject(clip.bucket, clip.objectKey);
+    if (options?.adminPurge) {
+      if (clip.thumbnailObjectKey) await this.storage.purgeObject(clip.bucket, clip.thumbnailObjectKey);
+      await this.storage.purgeObject(clip.bucket, clip.objectKey);
       await this.prisma.generatedClip.delete({ where: { id: clipId } });
       return { id: clipId, deleted: true };
     }

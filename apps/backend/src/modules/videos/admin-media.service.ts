@@ -124,15 +124,17 @@ export class AdminMediaService {
   }
 
   private async removeOne(item: MediaIdentity) {
-    if (item.kind === 'SOURCE') return this.videos.delete(item.id, { videoOnly: true });
-    if (item.kind === 'GENERATED') return this.videos.deleteGeneratedClip(item.id, { videoOnly: true });
+    if (item.kind === 'SOURCE') return this.videos.delete(item.id, { adminPurge: true });
+    if (item.kind === 'GENERATED') return this.videos.deleteGeneratedClip(item.id, { adminPurge: true });
     if (item.kind === 'EDITOR') {
       const row = await this.prisma.editAsset.findFirst({ where: { id: item.id, storageOwnership: 'OWNED',
-        mimeType: { startsWith: 'video/' } }, include: { editProject: { select: { status: true } } } });
+        mimeType: { startsWith: 'video/' } }, include: { editProject: { select: { status: true,
+          quickReframe: { select: { operationId: true } } } } } });
       if (!row) throw new NotFoundException('Editor video not found');
-      if (row.editProject.status === 'EXPORTING') throw new ConflictException('This editor is exporting. Try again after it finishes.');
+      if (row.editProject.status === 'EXPORTING' || row.editProject.quickReframe?.operationId)
+        throw new ConflictException('This video is being processed. Try again after it finishes.');
       const location = editAssetStorageLocation(row);
-      await this.storage.removeObject(location.bucket, location.objectKey);
+      await this.storage.purgeObject(location.bucket, location.objectKey);
       await this.prisma.editAsset.delete({ where: { id: row.id } });
       return;
     }
@@ -140,14 +142,15 @@ export class AdminMediaService {
       const row = await this.prisma.referenceAsset.findFirst({ where: { id: item.id,
         mimeType: { startsWith: 'video/' } } });
       if (!row) throw new NotFoundException('Reference video not found');
-      await this.storage.removeObject(row.bucket, row.objectKey);
+      if (row.status === 'ANALYZING') throw new ConflictException('This reference is being analyzed. Try again after it finishes.');
+      await this.storage.purgeObject(row.bucket, row.objectKey);
       await this.prisma.referenceAsset.delete({ where: { id: row.id } });
       return;
     }
     const row = await this.prisma.campaignAsset.findFirst({ where: { id: item.id,
       mimeType: { startsWith: 'video/' } } });
     if (!row) throw new NotFoundException('Campaign video not found');
-    await this.storage.removeObject(row.bucket, row.storageKey);
+    await this.storage.purgeObject(row.bucket, row.storageKey);
     await this.prisma.$transaction(async (tx) => {
       await tx.campaignAsset.delete({ where: { id: row.id } });
       await tx.campaignBrief.updateMany({ where: { campaignId: row.campaignId },
