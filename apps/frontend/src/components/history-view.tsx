@@ -13,6 +13,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { clipDuration } from '@/lib/format';
 import { isServerUnavailable } from '@/lib/use-backend-status';
 import { QuickReframeHistory } from '@/components/quick-reframe/history';
+import { AdminVideoInventory } from '@/components/admin-video-library';
+import { useAuth } from '@/components/auth-provider';
 
 let cachedHistory: HistoryClip[] | null = null;
 
@@ -76,6 +78,7 @@ function HistoryCard({ clip, onDelete }: { clip: HistoryClip; onDelete?: (clip: 
 }
 
 export function HistoryView({ mode = 'history' }: { mode?: 'history' | 'edit' }) {
+  const { user } = useAuth();
   const [clips, setClips] = useState<HistoryClip[]>(cachedHistory ?? []);
   const [loading, setLoading] = useState(!cachedHistory);
   const [error, setError] = useState('');
@@ -111,6 +114,8 @@ export function HistoryView({ mode = 'history' }: { mode?: 'history' | 'edit' })
   return <div className='grid gap-7'>
     <header><p className='eyebrow'>Your clips</p><h1 className='mt-2 text-3xl font-bold tracking-tight sm:text-4xl'>{mode === 'edit' ? 'Edit clips' : 'History'}</h1>
       <p className='mt-2 text-sm text-muted-foreground'>{mode === 'edit' ? 'Choose a clip to edit or open it in Ask AI.' : 'Every clip you create, newest first.'}</p></header>
+    {mode === 'history' && user?.role === 'ADMIN'
+      ? <AdminVideoInventory inHistory key={user.id} onDeleted={() => void refresh()} /> : null}
     {offline ? <OfflineNotice onRetry={refresh} detail='Your clips are safe. They appear here again when it is back.' /> : null}
     {error ? <p role='alert' className='rounded-xl border border-warning/20 bg-warning/10 p-3 text-sm text-warning-soft'>{error} <button className='ml-2 underline' onClick={() => void refresh()}>Retry</button></p> : null}
     {loading ? <p role='status' className='flex items-center gap-2 text-sm text-muted-foreground'><Loader2 size={17} className='animate-spin text-secondary' />Loading clips…</p>

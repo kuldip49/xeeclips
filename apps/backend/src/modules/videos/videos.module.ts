@@ -10,12 +10,14 @@ import { EditingModule } from '../editing/editing.module';
 import { VideoImportService } from './video-import.service';
 import { VideoImportController } from './video-import.controller';
 import { VideoUploadSessionService } from './video-upload-session.service';
+import { AdminMediaController } from './admin-media.controller';
+import { AdminMediaService } from './admin-media.service';
 
 @Module({
   imports: [StorageModule, ProcessingModule, EditingModule],
-  controllers: [VideosController, VideoImportController],
+  controllers: [VideosController, VideoImportController, AdminMediaController],
   providers: [ClipExportService, ClipRenderQueueService, VideosService, VideoImportService,
-    VideoUploadSessionService],
+    VideoUploadSessionService, AdminMediaService],
   exports: [VideosService, VideoImportService]
 })
 export class VideosModule {}
